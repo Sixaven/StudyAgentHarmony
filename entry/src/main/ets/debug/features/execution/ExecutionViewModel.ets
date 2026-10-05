@@ -17,11 +17,13 @@ export class ExecutionState {
 export class ExecutionViewModel {
   state: ExecutionState = new ExecutionState();
   private service: DebugService;
+  private identity: () => string | null;
   private generation: number = 0;
   private selectedTaskId: string | null = null;
   private pageBusy: boolean = false;
-  constructor(service: DebugService) {
+  constructor(service: DebugService, identity: () => string | null = () => null) {
     this.service = service;
+    this.identity = identity;
   }
   async open(taskId?: string): Promise<void> {
     this.selectedTaskId = taskId ?? null;
@@ -31,6 +33,7 @@ export class ExecutionViewModel {
   }
   async refresh(): Promise<void> {
     const generation = ++this.generation;
+    const chatId = this.identity();
     this.state.loading = true;
     this.state.notice = '';
     this.pageBusy = false;
@@ -43,6 +46,9 @@ export class ExecutionViewModel {
       }
       if (generation !== this.generation) {
         return;
+      }
+      if ((chatId !== null && data.chatId !== chatId) || this.identity() !== chatId) {
+        throw scopeError();
       }
       this.state.read = data;
       this.state.stale = false;

@@ -18,9 +18,11 @@ class ObservedService extends FakeChatService {
 class DelayedStopService extends FakeChatService {
   private releaseGate: (() => void) | null = null;
 
-  async stop(taskId: string, requestId: string): Promise<TaskSnapshot> {
-    await new Promise<void>((resolve) => { this.releaseGate = resolve; });
-    return super.stop(taskId, requestId);
+  async stop(taskId: string, requestId: string, expectedChatId: string): Promise<TaskSnapshot> {
+    await new Promise<void>((resolve) => {
+      this.releaseGate = resolve;
+    });
+    return super.stop(taskId, requestId, expectedChatId);
   }
 
   releaseStop(): void {
@@ -63,9 +65,16 @@ export default function previewRecoveryTest() {
       model.dispose();
       service.publishPreview('draft-1', '后台继续生成');
       await model.load();
-      service.captured[0].onEvent({ id: 'late', event: 'reply_preview', chatId: identity.chatId,
-        taskId: identity.taskId, requestId: identity.requestId, taskRevision: identity.revision,
-        streamRevision: 99, preview: { draftId: 'draft-1', order: 0, text: '旧连接文字', revision: 99 } });
+      service.captured[0].onEvent({
+        id: 'late',
+        event: 'reply_preview',
+        chatId: identity.chatId,
+        taskId: identity.taskId,
+        requestId: identity.requestId,
+        taskRevision: identity.revision,
+        streamRevision: 99,
+        preview: { draftId: 'draft-1', order: 0, text: '旧连接文字', revision: 99 },
+      });
       expect(model.state.replyPreviews[0].text).assertEqual('后台继续生成');
       expect(service.stopCount).assertEqual(0);
       model.dispose();
@@ -78,9 +87,17 @@ export default function previewRecoveryTest() {
       const stopping = model.requestStop();
       service.publishPreview('draft-1', 'POST 等待期间新文字');
       const current = model.state.task!;
-      service.emit({ id: 'discard-during-stop', event: 'reply_discarded', chatId: current.chatId,
-        taskId: current.taskId, requestId: current.requestId, taskRevision: current.revision,
-        streamRevision: 99, draftId: 'draft-1', reason: 'superseded' });
+      service.emit({
+        id: 'discard-during-stop',
+        event: 'reply_discarded',
+        chatId: current.chatId,
+        taskId: current.taskId,
+        requestId: current.requestId,
+        taskRevision: current.revision,
+        streamRevision: 99,
+        draftId: 'draft-1',
+        reason: 'superseded',
+      });
       model.applyTask(await service.getTask(model.state.task!.taskId));
       expect(model.state.phase).assertEqual('stopping');
       expect(model.state.replyPreviews[0].text).assertEqual('停止前文字');

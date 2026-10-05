@@ -44,3 +44,27 @@ m1-red.log、m1-edge-red.log、m1-green-final.log、m1-assemble-2.log。
 
 原始日志：m2-red.log、m2-cache-red.log、m2-missing-task-red.log、
 m2-green-final.log、m2-assemble-final.log（均位于 .test/debug-ui）。
+
+## M3：聊天身份与可恢复重置
+
+先写重置、旧 pending 和聊天写身份测试。首轮失败：缺少 ResetController/ResetJournal，
+以及 chatId、resetBarrier、expectedChatId 和旧记录构造能力；身份补充红测 ERROR:38。
+先完成协议、journal、屏障、回执和启动恢复门，再运行全量测试并修复 ArkTS 编译问题。
+
+新增边界红测及修复：
+
+- neverOverwritesAnExistingJournalWithANewResetId：期望无 POST，实际 1 次；
+  新确认改为先检查既有 journal，沿原意图核对，读取失败也暂停新写。
+- resetBarrierDisablesEveryWriteControl：期望不可重试，实际 true；
+  补齐 canRetryTask/canRetry 的独立屏障检查，普通读取重试不要求写身份。
+- wrongReceiptRemainsUnconfirmedWithoutLocalCleanup 的后续核对仍保留 journal：
+  fake 返回了内部回执引用，模拟错响应修改了缓存；改为保存和返回独立回执副本。
+
+最终 Hypium 158 项全部通过，M3 新增 18 项；主应用及重置确认界面编译通过。
+覆盖保存失败不 POST、丢响应核对不重发、running/关闭调试、原 ID 继续、本地清理失败、
+错回执、stale 意图保留新消息、连接变化、旧 pending/旧版记录、旧订阅和回执幂等。
+恢复记录未清除前，写屏障保持；隐藏本地调试入口也不会绕过恢复。
+真实 Preferences/设备前后台与隔离后端的完整闭环留到 M4。
+
+原始日志：m3-red.log、m3-identity-red.log、m3-journal-red.log、m3-barrier-red.log、
+m3-green-final.log、m3-assemble-final.log（.test/debug-ui）。

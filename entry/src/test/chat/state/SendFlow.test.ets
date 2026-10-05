@@ -1,10 +1,16 @@
+import { MemoryPendingRequestStore } from '../../../main/ets/chat/recovery/PendingRequestStore';
 import { describe, it, expect } from '@ohos/hypium';
 import { FakeChatService } from '../../../main/ets/chat/demo/FakeChatService';
 import { ReplyScenario } from '../../../main/ets/chat/demo/FakeReplies';
 import { ChatViewModel } from '../../../main/ets/chat/state/ChatViewModel';
 import { codePointCount } from '../../../main/ets/chat/state/InputText';
-import { AcceptedMessage, ChatServiceError, SendRequest, ChatObserver,
-  ChatSubscription } from '../../../main/ets/chat/contracts/ChatService';
+import {
+  AcceptedMessage,
+  ChatServiceError,
+  SendRequest,
+  ChatObserver,
+  ChatSubscription,
+} from '../../../main/ets/chat/contracts/ChatService';
 import { ChatEvent } from '../../../main/ets/chat/contracts/ChatTask';
 
 class DelayedService extends FakeChatService {
@@ -47,15 +53,39 @@ class TerminalSubscriptionService extends FakeChatService {
   subscribe(taskId: string, observer: ChatObserver): ChatSubscription {
     const subscription = super.subscribe(taskId, observer);
     this.advance();
-    return { dispose: () => {
-      this.released = true;
-      subscription.dispose();
-    } };
+    return {
+      dispose: () => {
+        this.released = true;
+        subscription.dispose();
+      },
+    };
   }
 }
 
 export default function sendFlowTest() {
   describe('SendFlow', () => {
+    it('doesNotWriteUntilChatIdentityIsConfirmed', 0, async () => {
+      const service = new FakeChatService('empty');
+      const model = new ChatViewModel(service);
+      model.state.initialized = true;
+      model.state.phase = 'ready';
+      model.setDraft('问题');
+      await model.requestSend();
+      expect(service.sendCount).assertEqual(0);
+    });
+    it('persistsOriginalChatIdentityWithUnknownSend', 0, async () => {
+      const service = new FakeChatService('empty');
+      service.loseNextResponse = true;
+      const store = new MemoryPendingRequestStore();
+      const model = new ChatViewModel(service, store);
+      await model.load();
+      model.setDraft('问题');
+      await model.requestSend();
+      expect(store.read()?.expectedChatId).assertEqual('demo-chat');
+      expect(model.state.chatId).assertEqual('demo-chat');
+      model.dispose();
+    });
+
     it('countsUnicodeCodePointsAndRejectsEmptyOrLongInput', 0, async () => {
       const service = new FakeChatService('empty');
       service.autoAdvance = false;
@@ -170,7 +200,9 @@ export default function sendFlowTest() {
         expect(model.state.phase).assertEqual('ready');
         expect(model.state.messages.length).assertEqual(2);
         expect(model.state.messages[1].citations.length).assertEqual(0);
-        expect(model.state.task?.outcome).assertEqual(scenario === 'clarification' ? 'needs_clarification' : 'no_evidence');
+        expect(model.state.task?.outcome).assertEqual(
+          scenario === 'clarification' ? 'needs_clarification' : 'no_evidence',
+        );
         model.dispose();
       }
     });
@@ -245,8 +277,14 @@ export default function sendFlowTest() {
       await model.load();
       model.setDraft('问题');
       await model.requestSend();
-      const unrelated: ChatEvent = { id: 'other', event: 'task_progress', chatId: 'demo-chat',
-        taskId: 'another-task', requestId: 'another-request', phase: 'saving' };
+      const unrelated: ChatEvent = {
+        id: 'other',
+        event: 'task_progress',
+        chatId: 'demo-chat',
+        taskId: 'another-task',
+        requestId: 'another-request',
+        phase: 'saving',
+      };
       service.emit(unrelated);
       expect(model.state.notice).assertEqual('');
       service.failConnection();

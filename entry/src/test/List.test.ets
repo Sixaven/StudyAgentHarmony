@@ -1,3 +1,5 @@
+import resetFlowTest from './debug/recovery/ResetFlow.test';
+import resetRecoveryTest from './debug/recovery/ResetRecovery.test';
 import debugReadFlowTest from './debug/state/DebugReadFlow.test';
 import debugApiTest from './debug/transport/DebugApi.test';
 import debugPanelTest from './debug/state/DebugPanel.test';
@@ -20,6 +22,8 @@ import localUnitTest from './LocalUnit.test';
 import chatStateTest from './chat/state/ChatState.test';
 
 export default function testsuite() {
+  resetFlowTest();
+  resetRecoveryTest();
   debugReadFlowTest();
   debugApiTest();
   debugPanelTest();

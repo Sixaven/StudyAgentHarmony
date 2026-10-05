@@ -34,7 +34,13 @@ export default function retryFlowTest() {
       const service = new FakeChatService('empty');
       service.autoAdvance = false;
       const store = new MemoryPendingRequestStore();
-      store.save({ kind: 'send', requestId: 'original-id', text: '  原文😀  ', taskId: '' });
+      store.save({
+        kind: 'send',
+        requestId: 'original-id',
+        expectedChatId: 'demo-chat',
+        text: '  原文😀  ',
+        taskId: '',
+      });
       const model = createModel(service, store);
       await model.load();
       expect(service.sendCount).assertEqual(0);
@@ -48,7 +54,13 @@ export default function retryFlowTest() {
     it('doesNotReplayWhenLookupIsUnavailable', 0, async () => {
       const service = new UnavailableLookup('empty');
       const store = new MemoryPendingRequestStore();
-      store.save({ kind: 'send', requestId: 'original-id', text: '原文', taskId: '' });
+      store.save({
+        kind: 'send',
+        requestId: 'original-id',
+        expectedChatId: 'demo-chat',
+        text: '原文',
+        taskId: '',
+      });
       const model = createModel(service, store);
       await model.load();
       await model.requestRetry();
@@ -95,7 +107,11 @@ export default function retryFlowTest() {
       service.advance();
       service.advance();
       service.advance();
-      const successor = await service.send({ requestId: 'other-device', text: '新意图' });
+      const successor = await service.send({
+        requestId: 'other-device',
+        expectedChatId: 'demo-chat',
+        text: '新意图',
+      });
       await model.requestRetry();
       expect(service.retryCount).assertEqual(0);
       expect(model.state.task?.taskId).assertEqual(successor.task.taskId);
@@ -108,19 +124,24 @@ export default function retryFlowTest() {
       const service = new FakeChatService('empty');
       service.autoAdvance = false;
       service.replyScenario = 'partial_failure';
-      const original = await service.send({ requestId: 'send', text: '问题' });
+      const original = await service.send({
+        requestId: 'send',
+        expectedChatId: 'demo-chat',
+        text: '问题',
+      });
       service.advance();
       service.advance();
       service.advance();
-      const retry = await service.retry(original.task.taskId, 'retry');
-      const replay = await service.retry(original.task.taskId, 'retry');
+      const retry = await service.retry(original.task.taskId, 'retry', 'demo-chat');
+      const replay = await service.retry(original.task.taskId, 'retry', 'demo-chat');
       expect(replay.taskId).assertEqual(retry.taskId);
       let rejected = false;
       try {
-        await service.retry(original.task.taskId, 'different-retry');
+        await service.retry(original.task.taskId, 'different-retry', 'demo-chat');
       } catch (error) {
         if (error instanceof ChatServiceError) {
-          rejected = error.detail.code === 'retry_not_allowed' &&
+          rejected =
+            error.detail.code === 'retry_not_allowed' &&
             error.detail.details?.existingTaskId === retry.taskId;
         }
       }
@@ -128,7 +149,7 @@ export default function retryFlowTest() {
       expect(service.retryCount).assertEqual(1);
     });
 
-    it('lostRetryResponseRecoversTheSameSuccessor' , 0, async () => {
+    it('lostRetryResponseRecoversTheSameSuccessor', 0, async () => {
       const service = new FakeChatService('empty');
       service.autoAdvance = false;
       service.replyScenario = 'partial_failure';

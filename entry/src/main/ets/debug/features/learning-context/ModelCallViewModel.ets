@@ -16,18 +16,24 @@ export class ModelCallState {
 export class ModelCallViewModel {
   state: ModelCallState = new ModelCallState();
   private service: DebugService;
+  private identity: () => string | null;
   private generation: number = 0;
-  constructor(service: DebugService) {
+  constructor(service: DebugService, identity: () => string | null = () => null) {
     this.service = service;
+    this.identity = identity;
   }
   async latest(): Promise<void> {
     const generation = ++this.generation;
+    const chatId = this.identity();
     this.state.loading = true;
     this.state.notice = '';
     try {
       const result = await this.service.latestTask();
       if (generation !== this.generation) {
         return;
+      }
+      if ((chatId !== null && result.chatId !== chatId) || this.identity() !== chatId) {
+        throw scopeError();
       }
       this.state.calls = result.modelCalls;
       this.state.indexTruncated = result.modelCallsTruncated;
@@ -52,6 +58,7 @@ export class ModelCallViewModel {
   }
   async select(taskId: string, callId: string): Promise<void> {
     const generation = ++this.generation;
+    const chatId = this.identity();
     if (this.state.taskId !== taskId) {
       this.state.calls = [];
       this.state.indexTruncated = false;
@@ -71,7 +78,12 @@ export class ModelCallViewModel {
       if (generation !== this.generation) {
         return;
       }
-      if (data.taskId !== taskId || data.call.callId !== callId) {
+      if (
+        (chatId !== null && data.chatId !== chatId) ||
+        this.identity() !== chatId ||
+        data.taskId !== taskId ||
+        data.call.callId !== callId
+      ) {
         throw scopeError();
       }
       this.state.read = data;

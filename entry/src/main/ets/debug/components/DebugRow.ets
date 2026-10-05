@@ -3,6 +3,7 @@ import { DebugFeature } from '../contracts/DebugFeature';
 export struct DebugRow {
   @Param feature: DebugFeature = { id: 'environment', title: '环境与连接', control: 'detail' };
   @Param summary: string = '尚未读取';
+  @Param actionLabel: string = '清除';
   @Param available: boolean = true;
   @Event onSelect: () => void = () => {};
   build() {
@@ -14,9 +15,9 @@ export struct DebugRow {
           Text(this.summary).fontSize(12).fontColor('#657084')
         }.alignItems(HorizontalAlign.Start)
         Blank()
-        Text(this.feature.control === 'detail' ? '›' : '清除').fontSize(20)
+        Text(this.feature.control === 'detail' ? '›' : this.actionLabel).fontSize(20)
       }.padding(16).width('100%')
-    }.type(ButtonType.Normal).backgroundColor('#FFFFFF').enabled(this.available)
+    }.id('debug-entry-' + this.feature.id).type(ButtonType.Normal).backgroundColor('#FFFFFF').enabled(this.available)
       .onClick(() => this.onSelect())
   }
 }

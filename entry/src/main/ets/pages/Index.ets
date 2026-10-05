@@ -1,3 +1,6 @@
+import { getResetController } from '../debug/bootstrap/DebugDependencies';
+import { ResetController } from '../debug/features/reset/ResetController';
+import { ResetState } from '../debug/features/reset/ResetState';
 import { getDebugViewModel } from '../debug/bootstrap/DebugDependencies';
 import { debugConfiguration } from '../debug/bootstrap/DebugConfig';
 import { DebugViewModel } from '../debug/state/DebugViewModel';
@@ -22,6 +25,8 @@ struct Index {
   private viewModel: ChatViewModel = getChatViewModel();
   @Local chat: ChatState = this.viewModel.state;
   private debugModel: DebugViewModel = getDebugViewModel();
+  private resetController: ResetController = getResetController();
+  @Local reset: ResetState = this.resetController.state;
   @Local debug: DebugState = this.debugModel.state;
   @Local sourcesVisible: boolean = false;
   @Local selectedSources: Citation[] = [];
@@ -53,6 +58,10 @@ struct Index {
       this.sourcesVisible = false;
     });
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    this.debugModel.setResetCleaner(() => {
+      this.sourcesVisible = false;
+      this.selectedSources = [];
+    });
     attachChatPage();
   }
 
@@ -105,6 +114,13 @@ struct Index {
           canRetryLoad: this.chat.canRetryLoad, canRetry: this.chat.canRetry,
           onRetry: () => { this.viewModel.requestRetry(); }
         })
+        if (this.reset.hasIntent) {
+          Column({ space: 4 }) {
+            Text('学习重置待核对，暂不能发送。' + this.reset.notice).fontSize(12).fontColor('#BC3838')
+            Button(this.reset.phase === 'local_cleanup' ? '完成本地清理' : '重新核对重置')
+              .id('debug-reset-reconcile').enabled(!this.reset.busy).onClick(() => this.resetController.reconcile())
+          }.width('100%').padding(8)
+        }
         Composer({
           stopping: this.chat.phase === 'stopping', draft: this.chat.draft, canSend: this.chat.canSend, canStop: this.chat.canStop,
           onDraftChange: (text: string) => this.viewModel.setDraft(text),

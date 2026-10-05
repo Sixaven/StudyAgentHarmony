@@ -15,14 +15,17 @@ let fakeService: FakeChatService | null = null;
 let attached = false;
 let foreground = false;
 let observing = false;
+let recoveryReady = false;
 
 // Explicit development selection. It is consumed only when configuration.mode is fake.
 export const fakePresentationScenario: ReplyScenario = 'streaming_multiple';
 
-export function createChatViewModel(scenario: FakeScenario = 'ready',
+export function createChatViewModel(
+  scenario: FakeScenario = 'ready',
   config: ChatConfiguration = chatConfiguration,
   store: PendingRequestStore = new MemoryPendingRequestStore(),
-  replyScenario: ReplyScenario = 'normal'): ChatViewModel {
+  replyScenario: ReplyScenario = 'normal',
+): ChatViewModel {
   let service: ChatService;
   if (config.mode === 'real') {
     fakeService = null;
@@ -59,7 +62,7 @@ export function getChatViewModel(): ChatViewModel {
 }
 
 function updateObservation(): void {
-  const visible = attached && foreground;
+  const visible = attached && foreground && recoveryReady;
   if (visible === observing) {
     return;
   }
@@ -95,6 +98,7 @@ export function destroyChat(): void {
   attached = false;
   foreground = false;
   observing = false;
+  recoveryReady = false;
 }
 
 export function getChatTransport(): ChatTransport {
@@ -102,4 +106,9 @@ export function getChatTransport(): ChatTransport {
     throw new Error('真实聊天通信尚未初始化。');
   }
   return transport;
+}
+
+export function setChatRecoveryReady(value: boolean): void {
+  recoveryReady = value;
+  updateObservation();
 }

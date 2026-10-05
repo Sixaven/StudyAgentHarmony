@@ -11,6 +11,7 @@ export interface ChatSnapshot {
 
 export interface SendRequest {
   requestId: string;
+  expectedChatId: string;
   text: string;
 }
 
@@ -31,7 +32,12 @@ export class ChatServiceError extends Error {
   kind: 'rejected' | 'network';
   detail: ServiceError;
 
-  constructor(kind: 'rejected' | 'network', code: string, message: string, details?: ServiceErrorDetails) {
+  constructor(
+    kind: 'rejected' | 'network',
+    code: string,
+    message: string,
+    details?: ServiceErrorDetails,
+  ) {
     super(message);
     this.kind = kind;
     this.detail = { code: code, message: message };
@@ -62,6 +68,6 @@ export interface ChatService {
   findRequest(requestId: string): Promise<RequestResult>;
   getTask(taskId: string): Promise<TaskSnapshot>;
   subscribe(taskId: string, observer: ChatObserver): ChatSubscription;
-  stop(taskId: string, requestId: string): Promise<TaskSnapshot>;
-  retry(taskId: string, requestId: string): Promise<TaskSnapshot>;
+  stop(taskId: string, requestId: string, expectedChatId: string): Promise<TaskSnapshot>;
+  retry(taskId: string, requestId: string, expectedChatId: string): Promise<TaskSnapshot>;
 }

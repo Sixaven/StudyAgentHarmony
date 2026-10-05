@@ -1,7 +1,17 @@
-import { MemoryPendingRequestStore, PendingOperation, PendingRequestStore } from '../recovery/PendingRequestStore';
+import {
+  MemoryPendingRequestStore,
+  PendingOperation,
+  PendingRequestStore,
+} from '../recovery/PendingRequestStore';
 import { ChatMessage } from '../contracts/ChatMessage';
 import { util } from '@kit.ArkTS';
-import { ChatService, ChatServiceError, ChatSubscription, SendRequest } from '../contracts/ChatService';
+import {
+  ChatService,
+  ChatServiceError,
+  ChatSubscription,
+  ChatSnapshot,
+  SendRequest,
+} from '../contracts/ChatService';
 import { inputError } from './InputText';
 import { ChatEvent, isActiveTask, TaskSnapshot, ReplyPreview } from '../contracts/ChatTask';
 import { ChatState } from './ChatState';
@@ -23,16 +33,20 @@ export class ChatViewModel {
 
   private store: PendingRequestStore;
   private nextRequestId: () => string;
+  private identityListeners: ((previous: string | null, current: string | null) => void)[] = [];
 
-  constructor(service: ChatService, store: PendingRequestStore = new MemoryPendingRequestStore(),
-    nextRequestId: () => string = () => util.generateRandomUUID(true)) {
+  constructor(
+    service: ChatService,
+    store: PendingRequestStore = new MemoryPendingRequestStore(),
+    nextRequestId: () => string = () => util.generateRandomUUID(true),
+  ) {
     this.service = service;
     this.store = store;
     this.nextRequestId = nextRequestId;
   }
 
   async load(): Promise<void> {
-    if (this.state.controlBusy) {
+    if (this.state.controlBusy || this.state.resetBarrier) {
       return;
     }
     const generation = ++this.loadGeneration;
@@ -43,8 +57,21 @@ export class ChatViewModel {
     try {
       const pending = this.store.read();
       this.state.hasUnconfirmed = pending !== null;
-      this.stoppingTaskId = pending !== null && pending.kind === 'stop' ? pending.taskId : null;
-      if (pending !== null) {
+      let snapshot = await this.service.loadChat();
+      if (generation !== this.loadGeneration) {
+        return;
+      }
+      let identityNotice = '';
+      if (
+        pending !== null &&
+        pending.expectedChatId !== null &&
+        pending.expectedChatId !== snapshot.chatId
+      ) {
+        this.clearPending();
+        this.clearLocalState();
+        identityNotice = '聊天已重置，旧请求不会在新聊天重放。';
+      } else if (pending !== null) {
+        this.stoppingTaskId = pending.kind === 'stop' ? pending.taskId : null;
         if (pending.kind === 'send') {
           this.state.pending = [{ requestId: pending.requestId, text: pending.text }];
         }
@@ -53,36 +80,52 @@ export class ChatViewModel {
           if (generation !== this.loadGeneration) {
             return;
           }
-          if (result.kind !== pending.kind ||
-            (pending.kind === 'stop' && result.task.taskId !== pending.taskId)) {
+          if (
+            result.kind !== pending.kind ||
+            result.task.chatId !== snapshot.chatId ||
+            (pending.kind === 'stop' && result.task.taskId !== pending.taskId)
+          ) {
             throw new Error('请求核对结果不一致。');
           }
-          this.merge(result.task.savedMessages);
-          this.clearPending();
-        } catch (error) {
-          if (!(error instanceof ChatServiceError && error.kind === 'rejected' &&
-            error.detail.code === 'not_found')) {
-            throw new Error(String(error));
+          snapshot = await this.service.loadChat();
+          if (generation !== this.loadGeneration) {
+            return;
           }
-          // Only an explicit user retry may replay a write absent from the server.
+          this.clearPending();
+          if (result.task.chatId === snapshot.chatId) {
+            snapshot.messages = mergeMessages(snapshot.messages, result.task.savedMessages);
+          }
+        } catch (error) {
+          if (
+            !(
+              error instanceof ChatServiceError &&
+              error.kind === 'rejected' &&
+              error.detail.code === 'not_found'
+            )
+          ) {
+            throw error as Error;
+          }
+          if (pending.expectedChatId === null) {
+            identityNotice = '旧版未确认请求缺少聊天身份，只能核对，不能重放。';
+          }
         }
       }
-      const snapshot = await this.service.loadChat();
       if (generation !== this.loadGeneration) {
         return;
       }
-      this.merge(snapshot.messages);
-      this.state.olderCursor = snapshot.olderCursor;
-      if (snapshot.latestTask !== null) {
-        this.merge(snapshot.latestTask.savedMessages);
+      if (this.state.chatId !== null && this.state.chatId !== snapshot.chatId) {
+        this.clearLocalState();
+        identityNotice = '聊天已重置，已读取当前聊天。';
       }
-      this.applyTask(snapshot.activeTask ?? snapshot.latestTask);
-      this.state.initialized = true;
+      this.applyLoadedSnapshot(snapshot);
       if (this.state.hasUnconfirmed) {
         this.state.phase = 'checking';
-        this.state.notice = '上次请求尚未接受，点击重试继续核对并重发。';
+        this.state.notice = identityNotice || '上次请求尚未接受，点击重试继续核对并重发。';
       } else if (isActiveTask(this.state.task) && this.state.task !== null) {
         this.observe(this.state.task);
+      }
+      if (identityNotice !== '') {
+        this.state.notice = identityNotice;
       }
     } catch {
       if (generation !== this.loadGeneration) {
@@ -91,6 +134,106 @@ export class ChatViewModel {
       this.state.phase = 'failed';
       this.state.initialLoadFailed = true;
       this.state.notice = '暂时无法确认服务端状态，请重试。';
+    }
+  }
+
+  onChatIdentityChange(
+    callback: (previous: string | null, current: string | null) => void,
+  ): () => void {
+    this.identityListeners.push(callback);
+    return () => {
+      this.identityListeners = this.identityListeners.filter((item) => item !== callback);
+    };
+  }
+
+  private notifyIdentity(previous: string | null): void {
+    if (previous !== this.state.chatId) {
+      for (const listener of this.identityListeners) {
+        listener(previous, this.state.chatId);
+      }
+    }
+  }
+
+  private applyLoadedSnapshot(snapshot: ChatSnapshot): void {
+    const previous = this.state.chatId;
+    this.state.chatId = snapshot.chatId;
+    this.notifyIdentity(previous);
+    this.merge(snapshot.messages);
+    this.state.olderCursor = snapshot.olderCursor;
+    if (snapshot.latestTask !== null) {
+      this.merge(snapshot.latestTask.savedMessages);
+    }
+    this.applyTaskSnapshot(snapshot.activeTask ?? snapshot.latestTask);
+    this.state.initialized = true;
+  }
+
+  private clearLocalState(): void {
+    const previous = this.state.chatId;
+    this.state.chatId = null;
+    this.state.messages = [];
+    this.state.pending = [];
+    this.state.draft = '';
+    this.draftRevision++;
+    this.state.task = null;
+    this.state.olderCursor = null;
+    this.state.notice = '';
+    this.state.initialized = false;
+    this.state.initialLoadFailed = false;
+    this.state.loadingOlder = false;
+    this.state.controlBusy = false;
+    this.state.hasUnconfirmed = false;
+    this.observedRevision = -1;
+    this.stoppingTaskId = null;
+    this.resetPreviews('');
+    this.notifyIdentity(previous);
+  }
+
+  beginReset(): void {
+    this.state.resetBarrier = true;
+    this.loadGeneration++;
+    this.operationGeneration++;
+    this.releaseObservation();
+    this.state.controlBusy = false;
+    this.state.loadingOlder = false;
+  }
+
+  async applyReset(previousChatId: string): Promise<void> {
+    this.store.clear();
+    this.clearLocalState();
+    const generation = this.loadGeneration;
+    const snapshot = await this.service.loadChat();
+    if (
+      generation !== this.loadGeneration ||
+      !this.state.resetBarrier ||
+      snapshot.chatId === previousChatId
+    ) {
+      throw new Error('尚未确认服务端已换代，请继续完成本地清理。');
+    }
+    this.applyLoadedSnapshot(snapshot);
+  }
+
+  async applySupersededReset(previousChatId: string): Promise<void> {
+    const generation = this.loadGeneration;
+    const snapshot = await this.service.loadChat();
+    if (
+      generation !== this.loadGeneration ||
+      !this.state.resetBarrier ||
+      snapshot.chatId === previousChatId
+    ) {
+      throw new Error('无法确认旧重置已被替代。');
+    }
+    this.store.clear();
+    this.clearLocalState();
+    this.applyLoadedSnapshot(snapshot);
+  }
+
+  finishReset(): void {
+    if (!this.state.initialized || this.state.chatId === null) {
+      throw new Error('尚未取得新的聊天快照。');
+    }
+    this.state.resetBarrier = false;
+    if (isActiveTask(this.state.task) && this.state.task !== null) {
+      this.observe(this.state.task);
     }
   }
 
@@ -114,7 +257,12 @@ export class ChatViewModel {
   }
 
   merge(messages: ChatMessage[]): void {
-    this.state.messages = mergeMessages(this.state.messages, messages);
+    const current = this.state.chatId;
+    const scoped =
+      current === null
+        ? messages
+        : messages.filter((message: ChatMessage) => message.chatId === current);
+    this.state.messages = mergeMessages(this.state.messages, scoped);
     this.state.pending = remainingPending(this.state.pending, this.state.messages);
   }
 
@@ -135,12 +283,24 @@ export class ChatViewModel {
 
   private copyPreview(preview: ReplyPreview): ReplyPreview {
     return {
-      draftId: preview.draftId, order: preview.order,
-      text: preview.text, revision: preview.revision
+      draftId: preview.draftId,
+      order: preview.order,
+      text: preview.text,
+      revision: preview.revision,
     };
   }
 
   applyTask(task: TaskSnapshot | null): void {
+    if (
+      this.state.resetBarrier ||
+      (task !== null && this.state.chatId !== null && task.chatId !== this.state.chatId)
+    ) {
+      return;
+    }
+    this.applyTaskSnapshot(task);
+  }
+
+  private applyTaskSnapshot(task: TaskSnapshot | null): void {
     if (task === null) {
       this.releaseObservation();
       this.state.task = null;
@@ -154,8 +314,12 @@ export class ChatViewModel {
     this.merge(task.savedMessages);
     const current = this.state.task;
     const sameTask = current !== null && current.taskId === task.taskId;
-    if (sameTask && (current!.revision > task.revision || this.observedRevision > task.revision ||
-      (!isActiveTask(current) && isActiveTask(task)))) {
+    if (
+      sameTask &&
+      (current!.revision > task.revision ||
+        this.observedRevision > task.revision ||
+        (!isActiveTask(current) && isActiveTask(task)))
+    ) {
       return;
     }
     if (this.previewTaskId !== task.taskId) {
@@ -172,25 +336,33 @@ export class ChatViewModel {
       // Durable terminal state wins even after a restart resets the memory counter.
       this.state.replyPreviews = [];
       this.stoppingTaskId = null;
-    } else if (!holdStop && (task.status !== 'stopping' || this.state.replyPreviews.length === 0) &&
-      task.streamRevision >= this.streamRevision) {
+    } else if (
+      !holdStop &&
+      (task.status !== 'stopping' || this.state.replyPreviews.length === 0) &&
+      task.streamRevision >= this.streamRevision
+    ) {
       this.streamRevision = task.streamRevision;
-      this.state.replyPreviews = task.previews.filter((preview: ReplyPreview) => {
-        return !this.endedDrafts.has(preview.draftId);
-      }).map((preview: ReplyPreview) => this.copyPreview(preview))
+      this.state.replyPreviews = task.previews
+        .filter((preview: ReplyPreview) => {
+          return !this.endedDrafts.has(preview.draftId);
+        })
+        .map((preview: ReplyPreview) => this.copyPreview(preview))
         .sort((left: ReplyPreview, right: ReplyPreview) => left.order - right.order);
     }
     if (holdStop) {
       // A running snapshot cannot undo an unconfirmed local stop operation.
-      this.state.phase = previousPhase === 'checking' || previousPhase === 'loading' ? 'checking' : 'stopping';
+      this.state.phase =
+        previousPhase === 'checking' || previousPhase === 'loading' ? 'checking' : 'stopping';
     } else if (task.status === 'running') {
       this.state.phase = 'processing';
     } else if (task.status === 'stopping') {
       this.state.phase = 'stopping';
     } else if (task.status === 'failed') {
       this.state.phase = 'failed';
-      this.state.notice = task.reason === 'server_restarted' ?
-        '服务已重启，上次处理已结束，已保存的内容仍可阅读。' : (task.error?.message ?? '');
+      this.state.notice =
+        task.reason === 'server_restarted'
+          ? '服务已重启，上次处理已结束，已保存的内容仍可阅读。'
+          : (task.error?.message ?? '');
     } else {
       this.state.phase = 'ready';
       this.state.notice = task.status === 'cancelled' ? '已停止，已保存的内容仍可阅读。' : '';
@@ -200,9 +372,14 @@ export class ChatViewModel {
   private applyReplyEvent(event: ChatEvent): void {
     const task = this.state.task;
     const revision = event.streamRevision ?? 0;
-    if (task === null || !isActiveTask(task) || task.taskId !== event.taskId ||
+    if (
+      task === null ||
+      !isActiveTask(task) ||
+      task.taskId !== event.taskId ||
       this.state.phase !== 'processing' ||
-      (event.taskRevision ?? 0) < this.observedRevision || revision <= this.streamRevision) {
+      (event.taskRevision ?? 0) < this.observedRevision ||
+      revision <= this.streamRevision
+    ) {
       return;
     }
     this.observedRevision = Math.max(this.observedRevision, event.taskRevision ?? 0);
@@ -215,8 +392,11 @@ export class ChatViewModel {
         return;
       }
       const preview = this.copyPreview(event.preview);
-      const remaining = this.state.replyPreviews.filter((item: ReplyPreview) => item.draftId !== preview.draftId);
-      this.state.replyPreviews = remaining.concat([preview])
+      const remaining = this.state.replyPreviews.filter(
+        (item: ReplyPreview) => item.draftId !== preview.draftId,
+      );
+      this.state.replyPreviews = remaining
+        .concat([preview])
         .sort((left: ReplyPreview, right: ReplyPreview) => left.order - right.order);
     }
   }
@@ -224,7 +404,7 @@ export class ChatViewModel {
   async loadOlder(): Promise<void> {
     const generation = this.loadGeneration;
     const cursor = this.state.olderCursor;
-    if (cursor === null || this.state.loadingOlder) {
+    if (this.state.resetBarrier || cursor === null || this.state.loadingOlder) {
       return;
     }
     this.state.loadingOlder = true;
@@ -241,7 +421,9 @@ export class ChatViewModel {
       }
       this.state.notice = '更早的消息暂时无法加载，请重试。';
     } finally {
-      this.state.loadingOlder = false;
+      if (generation === this.loadGeneration) {
+        this.state.loadingOlder = false;
+      }
     }
   }
 
@@ -254,9 +436,23 @@ export class ChatViewModel {
     if (!this.state.canSend) {
       return;
     }
-    const request: SendRequest = { requestId: this.nextRequestId(), text: this.state.draft };
+    const chatId = this.state.chatId;
+    if (chatId === null || this.state.resetBarrier) {
+      return;
+    }
+    const request: SendRequest = {
+      requestId: this.nextRequestId(),
+      expectedChatId: chatId,
+      text: this.state.draft,
+    };
     try {
-      this.store.save({ kind: 'send', requestId: request.requestId, text: request.text, taskId: '' });
+      this.store.save({
+        kind: 'send',
+        requestId: request.requestId,
+        expectedChatId: chatId,
+        text: request.text,
+        taskId: '',
+      });
       this.state.hasUnconfirmed = true;
     } catch {
       this.state.hasUnconfirmed = true;
@@ -302,7 +498,11 @@ export class ChatViewModel {
         if (sentDraftRevision === this.draftRevision) {
           this.state.draft = request.text;
         }
-        if (error.detail.code === 'busy' || error.detail.code === 'request_conflict') {
+        if (
+          error.detail.code === 'busy' ||
+          error.detail.code === 'request_conflict' ||
+          error.detail.code === 'stale_chat'
+        ) {
           this.state.controlBusy = false;
           await this.load();
           if (generation === this.operationGeneration) {
@@ -332,10 +532,16 @@ export class ChatViewModel {
     const subscription = this.service.subscribe(task.taskId, {
       onEvent: (event: ChatEvent) => {
         const current = this.state.task;
-        if (generation !== this.observationGeneration || event.taskId !== task.taskId ||
-          event.chatId !== task.chatId || event.requestId !== task.requestId ||
-          current === null || current.taskId !== task.taskId || current.chatId !== task.chatId ||
-          current.requestId !== task.requestId) {
+        if (
+          generation !== this.observationGeneration ||
+          event.taskId !== task.taskId ||
+          event.chatId !== task.chatId ||
+          event.requestId !== task.requestId ||
+          current === null ||
+          current.taskId !== task.taskId ||
+          current.chatId !== task.chatId ||
+          current.requestId !== task.requestId
+        ) {
           return;
         }
         if (event.event === 'message_saved' && event.message !== undefined) {
@@ -343,8 +549,10 @@ export class ChatViewModel {
           this.streamRevision = Math.max(this.streamRevision, event.streamRevision ?? 0);
           if (event.committedDraftId !== undefined && event.committedDraftId !== null) {
             // A replay must not transfer the same draft again or rewrite a message association.
-            if (!this.endedDrafts.has(event.committedDraftId) &&
-              !this.state.messagePreviewIds.has(event.message.messageId)) {
+            if (
+              !this.endedDrafts.has(event.committedDraftId) &&
+              !this.state.messagePreviewIds.has(event.message.messageId)
+            ) {
               const identities = new Map(this.state.messagePreviewIds);
               identities.set(event.message.messageId, event.committedDraftId);
               this.state.messagePreviewIds = identities;
@@ -357,8 +565,12 @@ export class ChatViewModel {
         } else if (event.event === 'reply_preview' || event.event === 'reply_discarded') {
           this.applyReplyEvent(event);
         } else if (event.event === 'task_snapshot' || event.event === 'task_finished') {
-          if (event.task !== undefined && event.task.taskId === task.taskId &&
-            event.task.chatId === task.chatId && event.task.requestId === task.requestId) {
+          if (
+            event.task !== undefined &&
+            event.task.taskId === task.taskId &&
+            event.task.chatId === task.chatId &&
+            event.task.requestId === task.requestId
+          ) {
             this.applyTask(event.task);
             if (!isActiveTask(this.state.task)) {
               this.releaseObservation();
@@ -380,7 +592,7 @@ export class ChatViewModel {
           this.state.notice = '连接已断开，已保存的内容仍可阅读。';
           this.releaseObservation();
         }
-      }
+      },
     });
     // Some adapters deliver the initial (possibly terminal) snapshot synchronously.
     if (generation === this.observationGeneration) {
@@ -399,7 +611,7 @@ export class ChatViewModel {
   }
 
   async requestRetry(): Promise<void> {
-    if (this.state.controlBusy) {
+    if (this.state.resetBarrier || this.state.controlBusy) {
       return;
     }
     if (this.state.canRetryLoad) {
@@ -414,8 +626,16 @@ export class ChatViewModel {
   }
 
   private async startControl(kind: 'stop' | 'retry', taskId: string): Promise<void> {
+    const chatId = this.state.chatId;
+    if (chatId === null || this.state.resetBarrier) {
+      return;
+    }
     const operation: PendingOperation = {
-      kind: kind, requestId: this.nextRequestId(), taskId: taskId, text: ''
+      expectedChatId: chatId,
+      kind: kind,
+      requestId: this.nextRequestId(),
+      taskId: taskId,
+      text: '',
     };
     try {
       this.store.save(operation);
@@ -442,17 +662,25 @@ export class ChatViewModel {
   }
 
   private async replay(operation: PendingOperation, generation: number): Promise<void> {
+    const expectedChatId = operation.expectedChatId;
+    if (expectedChatId === null) {
+      throw new Error('缺少原聊天身份，不能重放。');
+    }
     let task: TaskSnapshot;
     if (operation.kind === 'send') {
-      const accepted = await this.service.send({ requestId: operation.requestId, text: operation.text });
+      const accepted = await this.service.send({
+        requestId: operation.requestId,
+        expectedChatId: expectedChatId,
+        text: operation.text,
+      });
       task = accepted.task;
       if (generation === this.operationGeneration) {
         this.merge([accepted.userMessage]);
       }
     } else if (operation.kind === 'stop') {
-      task = await this.service.stop(operation.taskId, operation.requestId);
+      task = await this.service.stop(operation.taskId, operation.requestId, expectedChatId);
     } else {
-      task = await this.service.retry(operation.taskId, operation.requestId);
+      task = await this.service.retry(operation.taskId, operation.requestId, expectedChatId);
     }
     if (generation !== this.operationGeneration) {
       return;
@@ -490,35 +718,60 @@ export class ChatViewModel {
   }
 
   private async reconcile(): Promise<void> {
+    if (this.state.resetBarrier) {
+      return;
+    }
     const generation = ++this.operationGeneration;
     this.state.controlBusy = true;
     try {
       const operation = this.store.read();
       if (operation !== null) {
+        const current = await this.service.loadChat();
+        if (generation !== this.operationGeneration) {
+          return;
+        }
+        if (operation.expectedChatId !== null && operation.expectedChatId !== current.chatId) {
+          this.clearPending();
+          this.clearLocalState();
+          this.applyLoadedSnapshot(current);
+          this.state.notice = '聊天已重置，旧请求不会在新聊天重放。';
+          return;
+        }
         let missing = false;
         try {
           const result = await this.service.findRequest(operation.requestId);
           if (generation !== this.operationGeneration) {
             return;
           }
-          if (result.kind !== operation.kind ||
-            (operation.kind === 'stop' && result.task.taskId !== operation.taskId)) {
+          if (
+            result.kind !== operation.kind ||
+            result.task.chatId !== current.chatId ||
+            (operation.kind === 'stop' && result.task.taskId !== operation.taskId)
+          ) {
             throw new Error('请求核对结果不一致。');
           }
           this.merge(result.task.savedMessages);
           this.clearPending();
         } catch (error) {
-          if (error instanceof ChatServiceError && error.kind === 'rejected' &&
-            error.detail.code === 'not_found') {
+          if (
+            error instanceof ChatServiceError &&
+            error.kind === 'rejected' &&
+            error.detail.code === 'not_found'
+          ) {
             missing = true;
           } else {
-            throw new Error(String(error));
+            throw error as Error;
           }
         }
         if (generation !== this.operationGeneration) {
           return;
         }
         if (missing) {
+          if (operation.expectedChatId === null) {
+            this.state.phase = 'checking';
+            this.state.notice = '旧版未确认请求缺少聊天身份，只能核对，不能重放。';
+            return;
+          }
           try {
             await this.replay(operation, generation);
           } catch (error) {
@@ -531,8 +784,7 @@ export class ChatViewModel {
         this.state.controlBusy = false;
         await this.load();
       }
-    } catch (error) {
-      // A failed lookup is not proof of non-acceptance and never permits another POST.
+    } catch {
       if (generation === this.operationGeneration) {
         this.state.phase = 'checking';
         this.state.notice = '暂时无法确认上次结果，请稍后重试。';

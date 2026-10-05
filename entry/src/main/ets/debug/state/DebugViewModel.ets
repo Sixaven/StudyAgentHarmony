@@ -4,12 +4,23 @@ export class DebugViewModel {
   state: DebugState = new DebugState();
   generation: number = 0;
   private invalidators: (() => void)[] = [];
+  private resetCleaner: () => void = () => {};
   private closeSources: () => void;
   constructor(closeSources: () => void = () => {}) {
     this.closeSources = closeSources;
   }
   setSourceCloser(closeSources: () => void): void {
     this.closeSources = closeSources;
+  }
+  setResetCleaner(callback: () => void): void {
+    this.resetCleaner = callback;
+  }
+  clearForReset(): void {
+    this.close();
+    this.resetCleaner();
+    this.state.notice = '';
+    this.state.executionSummary = '尚未读取';
+    this.state.learningSummary = '尚未读取';
   }
   onInvalidate(callback: () => void): void {
     this.invalidators.push(callback);

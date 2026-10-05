@@ -1,3 +1,8 @@
+import { getResetController } from '../bootstrap/DebugDependencies';
+import { getChatViewModel } from '../../chat/bootstrap/ChatDependencies';
+import { ResetController } from '../features/reset/ResetController';
+import { ResetState } from '../features/reset/ResetState';
+import { ResetConfirm } from '../features/reset/ResetConfirm';
 import { debugEntries, DebugFeature } from '../contracts/DebugFeature';
 import { DebugState } from '../state/DebugState';
 import { DebugViewModel } from '../state/DebugViewModel';
@@ -6,6 +11,24 @@ import { DebugRow } from './DebugRow';
 export struct DebugSheet {
   @Require @Param model: DebugViewModel;
   @Require @Param state: DebugState;
+  private controller: ResetController = getResetController();
+  @Local reset: ResetState = this.controller.state;
+  aboutToAppear(): void {
+    this.controller.setVisible(true);
+  }
+  aboutToDisappear(): void {
+    this.controller.setVisible(false);
+  }
+  private canReset(): boolean {
+    return this.reset.hasIntent || (this.state.capabilities?.resetLearning === true &&
+      getChatViewModel().state.chatId !== null && !getChatViewModel().state.resetBarrier);
+  }
+  private actionLabel(): string {
+    if (this.reset.phase === 'local_cleanup') {
+      return '完成本地清理';
+    }
+    return this.reset.hasIntent ? '重新核对' : '清除';
+  }
   private summary(feature: DebugFeature): string {
     if (feature.id === 'environment') {
       return this.state.environmentSummary;
@@ -16,7 +39,7 @@ export struct DebugSheet {
     if (feature.id === 'learning-context') {
       return this.state.learningSummary;
     }
-    return '尚未接入，不能执行';
+    return this.reset.notice || (this.canReset() ? '清除全部学习数据及本地状态' : '请先在环境详情检查兼容性');
   }
   build() {
     Column() {
@@ -32,9 +55,20 @@ export struct DebugSheet {
               Divider().margin({ top: 16 })
             }
             DebugRow({ feature: entry, summary: this.summary(entry),
-              available: entry.control === 'detail',
-              onSelect: () => this.model.openDetail(entry.id) })
+              available: entry.control === 'detail' || this.canReset(), actionLabel: this.actionLabel(),
+              onSelect: () => {
+                if (entry.control === 'detail') {
+                  this.model.openDetail(entry.id);
+                } else if (this.reset.hasIntent) {
+                  this.controller.reconcile();
+                } else {
+                  this.controller.offerConfirmation();
+                }
+              } })
           }, (entry: DebugFeature) => entry.id)
+          if (this.reset.confirmationVisible) {
+            ResetConfirm({ model: this.controller, state: this.reset })
+          }
         }
       }.layoutWeight(1).width('100%')
       Text(this.state.notice).fontSize(12).fontColor('#657084')
