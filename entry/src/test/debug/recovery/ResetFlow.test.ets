@@ -59,6 +59,57 @@ class ControlledResetService extends FakeDebugService {
 }
 export default function resetFlowTest() {
   describe('DebugResetFlow', () => {
+    it('disposedRecoveryNeverStartsReadsOrChangesChat', 0, async () => {
+      const fake = new FakeChatService('empty');
+      const chat = new ChatViewModel(fake);
+      await chat.load();
+      const service = new ControlledResetService(fake);
+      const journal = new MemoryResetJournal();
+      journal.save({ endpoint: 'fake', requestId: 'reset-a', expectedChatId: 'demo-chat' });
+      const reset = new ResetController(service, chat, journal, 'fake');
+      reset.dispose();
+      expect(await reset.recover()).assertFalse();
+      expect(service.lookups).assertEqual(0);
+      expect(service.posts.length).assertEqual(0);
+      expect(chat.state.resetBarrier).assertFalse();
+      expect(journal.read()?.requestId).assertEqual('reset-a');
+    });
+    it('backgroundAndRepeatedForegroundKeepReceiptChecksSerial', 0, async () => {
+      const fake = new FakeChatService('empty');
+      const chat = new ChatViewModel(fake);
+      await chat.load();
+      const service = new ControlledResetService(fake);
+      service.running = true;
+      const journal = new MemoryResetJournal();
+      journal.save({ endpoint: 'fake', requestId: 'reset-a', expectedChatId: 'demo-chat' });
+      const reset = new ResetController(service, chat, journal, 'fake');
+      await reset.recover();
+      reset.setVisible(true);
+      reset.setForeground(true);
+      reset.setForeground(true);
+      await reset.reconcile();
+      reset.setForeground(false);
+      await new Promise<void>((resolve) => setTimeout(resolve, 1200));
+      expect(service.lookups).assertEqual(2);
+      expect(service.posts.length).assertEqual(0);
+      expect(chat.state.resetBarrier).assertTrue();
+      reset.dispose();
+    });
+    it('cancelledConfirmationMakesNoBackendOrJournalChange', 0, async () => {
+      const fake = new FakeChatService('ready');
+      const chat = new ChatViewModel(fake);
+      await chat.load();
+      const service = new ControlledResetService(fake);
+      const journal = new MemoryResetJournal();
+      const reset = new ResetController(service, chat, journal, 'fake');
+      reset.offerConfirmation();
+      expect(reset.state.confirmationVisible).assertTrue();
+      reset.cancelConfirmation();
+      expect(reset.state.confirmationVisible).assertFalse();
+      expect(service.posts.length).assertEqual(0);
+      expect(journal.read()).assertEqual(null);
+      expect(chat.state.messages.length > 0).assertTrue();
+    });
     it('doesNotPostWhenJournalCannotBeSaved', 0, async () => {
       const fake = new FakeChatService('empty');
       const chat = new ChatViewModel(fake);

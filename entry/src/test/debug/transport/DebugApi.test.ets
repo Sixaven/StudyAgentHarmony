@@ -21,6 +21,16 @@ async function code(action: () => Promise<Object>): Promise<string> {
 
 export default function debugApiTest() {
   describe('DebugApi', () => {
+    it('rejectsAvailableTraceWithNoTaskReasonWithoutStartingWrites', 0, async () => {
+      const transport = new ProtocolTransport();
+      transport.reply = {
+        status: 200,
+        body: '{"data":{"traceAvailability":"available","traceUnavailableReason":"no_task","firstAvailableEventId":1,"droppedEventCount":0,"truncated":false}}',
+      };
+      expect(await code(() => new DebugApi(transport).latestTask())).assertEqual('protocol_error');
+      expect(transport.methods.length).assertEqual(1);
+      expect(transport.methods[0]).assertEqual('GET');
+    });
     it('loadsActualEnvironmentWithoutCallingModel', 0, async () => {
       const transport = new ProtocolTransport();
       transport.reply = { status: 200, body: environment() };

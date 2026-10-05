@@ -65,6 +65,6 @@ export struct LearningContextView {
         Divider().margin({ top: 16, bottom: 16 })
         ModelCallView({ model: this.calls, state: this.callState })
       }.alignItems(HorizontalAlign.Start).width('100%').padding(12)
-    }.layoutWeight(1).width('100%')
+    }.id('debug-learning-scroll').layoutWeight(1).width('100%')
   }
 }

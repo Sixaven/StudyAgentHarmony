@@ -58,6 +58,9 @@ export class ResetController {
     this.beginPresentation();
   }
   async recover(): Promise<boolean> {
+    if (this.disposed) {
+      return false;
+    }
     try {
       const intent = this.journal.read();
       if (intent === null) {

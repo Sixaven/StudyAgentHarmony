@@ -27,7 +27,6 @@ export struct ModelCallView {
         Text('以下为旧调用快照。').fontColor('#BC3838')
       }
       if (this.state.read !== null) {
-        Text(modelCallText(this.state.read)).fontSize(13).copyOption(CopyOptions.LocalDevice)
         Button('复制输入与调用快照').onClick(async () => {
           const read = this.state.read;
           if (read === null) {
@@ -41,6 +40,7 @@ export struct ModelCallView {
           }
         })
         Text(this.copyNotice).fontSize(12)
+        Text(modelCallText(this.state.read)).fontSize(13).copyOption(CopyOptions.LocalDevice)
       } else {
         Text(this.state.loading ? '读取调用中…' : '没有已读取的输入预览。')
       }

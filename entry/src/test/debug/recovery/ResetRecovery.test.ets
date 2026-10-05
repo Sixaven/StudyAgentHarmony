@@ -1,4 +1,9 @@
-import { ChatObserver, ChatSubscription } from '../../../main/ets/chat/contracts/ChatService';
+import {
+  AcceptedMessage,
+  SendRequest,
+  ChatObserver,
+  ChatSubscription,
+} from '../../../main/ets/chat/contracts/ChatService';
 import { ResetController } from '../../../main/ets/debug/features/reset/ResetController';
 import { MemoryResetJournal } from '../../../main/ets/debug/recovery/ResetJournal';
 import { sampleTask } from '../../../main/ets/chat/demo/ChatFixtures';
@@ -8,6 +13,21 @@ import { FakeDebugService } from '../../../main/ets/debug/demo/FakeDebugService'
 import { ChatViewModel } from '../../../main/ets/chat/state/ChatViewModel';
 import { MemoryPendingRequestStore } from '../../../main/ets/chat/recovery/PendingRequestStore';
 
+class DeferredSendService extends FakeChatService {
+  accepted: AcceptedMessage | null = null;
+  private resolveSend: ((value: AcceptedMessage) => void) | null = null;
+  async send(request: SendRequest): Promise<AcceptedMessage> {
+    this.accepted = await super.send(request);
+    return new Promise<AcceptedMessage>((resolve) => {
+      this.resolveSend = resolve;
+    });
+  }
+  release(): void {
+    if (this.accepted !== null && this.resolveSend !== null) {
+      this.resolveSend(this.accepted);
+    }
+  }
+}
 class RetainedObserverService extends FakeChatService {
   retained: ChatObserver | null = null;
   subscribe(taskId: string, observer: ChatObserver): ChatSubscription {
@@ -17,6 +37,38 @@ class RetainedObserverService extends FakeChatService {
 }
 export default function resetRecoveryTest() {
   describe('DebugResetRecovery', () => {
+    it('lateAcceptedHttpCannotRestoreOldChatAfterReset', 0, async () => {
+      const fake = new DeferredSendService('empty');
+      fake.autoAdvance = false;
+      const pending = new MemoryPendingRequestStore();
+      const chat = new ChatViewModel(fake, pending);
+      await chat.load();
+      chat.setDraft('旧发送');
+      const sending = chat.requestSend();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(fake.accepted !== null).assertTrue();
+      const reset = new ResetController(
+        new FakeDebugService(fake),
+        chat,
+        new MemoryResetJournal(),
+        'fake',
+        () => 'reset-http',
+      );
+      await reset.confirm();
+      const current = chat.state.chatId;
+      chat.setDraft('新草稿');
+      fake.release();
+      await sending;
+      expect(chat.state.chatId).assertEqual(current);
+      expect(chat.state.chatId === 'demo-chat').assertFalse();
+      expect(chat.state.messages.length).assertEqual(0);
+      expect(chat.state.task).assertEqual(null);
+      expect(chat.state.draft).assertEqual('新草稿');
+      expect(pending.read()).assertEqual(null);
+      expect(chat.state.canSend).assertTrue();
+      reset.dispose();
+      chat.dispose();
+    });
     it('oldCompletedReplayNeverDeletesNewMessages', 0, async () => {
       const fake = new FakeChatService('empty');
       fake.autoAdvance = false;

@@ -70,7 +70,7 @@ export struct DebugSheet {
             ResetConfirm({ model: this.controller, state: this.reset })
           }
         }
-      }.layoutWeight(1).width('100%')
+      }.id('debug-list-scroll').layoutWeight(1).width('100%')
       Text(this.state.notice).fontSize(12).fontColor('#657084')
     }.width('100%').height('100%').backgroundColor('#FFFFFF')
   }
