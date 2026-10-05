@@ -42,5 +42,34 @@ export default function markdownTest() {
       await openSourceLink('javascript:alert(1)', undefined, (value: string) => { message = value; });
       expect(message.length > 0).assertTrue();
     });
+
+    it('keepsStreamingFencePrefixesReadableUntilTheFenceCloses', 0, () => {
+      const code = '  const 中文 = "😀";\n' + '  run();\n'.repeat(18);
+      const open = '介绍中文😀\n\n```ts\n' + code;
+      const prefixes = [open.slice(0, 10), open.slice(0, 25), open];
+      prefixes.forEach((prefix: string) => {
+        const blocks = parseMarkdown(prefix);
+        expect(blocks.length > 0).assertTrue();
+        expect(blocks.map((block) => block.text).join('\n').includes('中文')).assertTrue();
+      });
+      expect(parseMarkdown(open)[1].text).assertEqual('```ts\n' + code);
+      const closed = parseMarkdown(open + '```');
+      expect(closed[1].kind).assertEqual('code');
+      expect(closed[1].text).assertEqual(code.slice(0, -1));
+      expect(closed[1].language).assertEqual('ts');
+    });
+
+    it('retainsUnclosedEmphasisAndLinkTextThenRendersCompletedSyntax', 0, () => {
+      const prefixes = ['**中文😀', '[中文😀', '[中文😀](https://example.com'];
+      prefixes.forEach((prefix: string) => {
+        expect(parseInline(prefix).map((part) => part.text).join('')).assertEqual(prefix);
+      });
+      expect(parseInline('**中文😀**')[0].kind).assertEqual('bold');
+      expect(parseInline('**中文😀**')[0].text).assertEqual('中文😀');
+      const link = parseInline('[中文😀](https://example.com)')[0];
+      expect(link.kind).assertEqual('link');
+      expect(link.text).assertEqual('中文😀');
+      expect(link.url).assertEqual('https://example.com');
+    });
   });
 }

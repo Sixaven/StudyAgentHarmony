@@ -1,6 +1,6 @@
 import { inputError } from './InputText';
 import { ChatMessage, PendingMessage } from '../contracts/ChatMessage';
-import { isActiveTask, TaskSnapshot } from '../contracts/ChatTask';
+import { isActiveTask, TaskSnapshot, ReplyPreview } from '../contracts/ChatTask';
 
 export type RequestPhase = 'loading' | 'ready' | 'sending' | 'processing' | 'stopping' | 'checking' | 'failed';
 
@@ -8,6 +8,9 @@ export type RequestPhase = 'loading' | 'ready' | 'sending' | 'processing' | 'sto
 export class ChatState {
   @Trace messages: ChatMessage[] = [];
   @Trace pending: PendingMessage[] = [];
+  @Trace replyPreviews: ReplyPreview[] = [];
+  // Only explicit commits from the current task can transfer presentation state.
+  @Trace messagePreviewIds: Map<string, string> = new Map();
   @Trace draft: string = '';
   @Trace phase: RequestPhase = 'loading';
   @Trace task: TaskSnapshot | null = null;
@@ -18,6 +21,10 @@ export class ChatState {
   @Trace notice: string = '';
   @Trace hasUnconfirmed: boolean = false;
   @Trace controlBusy: boolean = false;
+
+  get previewsFrozen(): boolean {
+    return this.phase !== 'processing';
+  }
 
   get canSend(): boolean {
     const idle = this.phase === 'ready' || this.phase === 'failed';

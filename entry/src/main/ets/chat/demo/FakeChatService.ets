@@ -1,8 +1,8 @@
-import { copyTask, fakeReplies, ReplyScenario } from './FakeReplies';
+import { copyMessage, copyTask, fakeReplies, previewReplyText, ReplyScenario } from './FakeReplies';
 import { ChatMessage, MessagePage } from '../contracts/ChatMessage';
 import { AcceptedMessage, ChatObserver, ChatService, ChatServiceError, ChatSnapshot,
   ChatSubscription, RequestResult, SendRequest } from '../contracts/ChatService';
-import { ChatEvent, isActiveTask, TaskSnapshot } from '../contracts/ChatTask';
+import { ChatEvent, isActiveTask, TaskSnapshot, ReplyPreview } from '../contracts/ChatTask';
 import { initialChat, olderPage, partialFailure, sampleTask, sampleMessage } from './ChatFixtures';
 
 export type FakeScenario = 'ready' | 'empty' | 'loading_error' | 'running' | 'partial_failure';
@@ -60,9 +60,9 @@ export class FakeChatService implements ChatService {
       snapshot.latestTask = partialFailure();
     }
     if (this.latest !== null) {
-      snapshot.messages = snapshot.messages.concat(this.messages);
-      snapshot.latestTask = this.latest;
-      snapshot.activeTask = isActiveTask(this.latest) ? this.latest : null;
+      snapshot.messages = snapshot.messages.concat(this.messages.map((message: ChatMessage) => copyMessage(message)));
+      snapshot.latestTask = copyTask(this.latest);
+      snapshot.activeTask = isActiveTask(this.latest) ? copyTask(this.latest) : null;
     }
     return snapshot;
   }
@@ -108,7 +108,7 @@ export class FakeChatService implements ChatService {
     this.bodies.set(request.requestId, request.text);
     this.tasks.set(task.taskId, task);
     this.maybeLoseResponse();
-    return { userMessage: user, task: task };
+    return { userMessage: copyMessage(user), task: copyTask(task) };
   }
 
   async findRequest(requestId: string): Promise<RequestResult> {
@@ -121,11 +121,11 @@ export class FakeChatService implements ChatService {
 
   async getTask(taskId: string): Promise<TaskSnapshot> {
     if (this.latest !== null && this.latest.taskId === taskId) {
-      return this.latest;
+      return copyTask(this.latest);
     }
     const previous = this.tasks.get(taskId);
     if (previous !== undefined) {
-      return previous;
+      return copyTask(previous);
     }
     const snapshot = await this.loadChat();
     const task = snapshot.activeTask ?? snapshot.latestTask;
@@ -148,7 +148,7 @@ export class FakeChatService implements ChatService {
     let timer = -1;
     if (this.latest !== null && this.latest.taskId === taskId) {
       observer.onEvent(this.event('task_snapshot', this.latest));
-      if (this.autoAdvance) {
+      if (this.autoAdvance && isActiveTask(this.latest)) {
         timer = setInterval(() => { this.advance(); }, 900);
       }
     }
@@ -164,7 +164,7 @@ export class FakeChatService implements ChatService {
     task: TaskSnapshot): ChatEvent {
     this.eventNumber++;
     return { id: this.eventNumber.toString(), event: kind, chatId: task.chatId,
-      taskId: task.taskId, requestId: task.requestId, task: task };
+      taskId: task.taskId, requestId: task.requestId, task: copyTask(task) };
   }
 
   advance(): void {
@@ -172,6 +172,8 @@ export class FakeChatService implements ChatService {
     if (current !== null && current.status === 'stopping') {
       const terminal = copyTask(current);
       terminal.status = 'cancelled';
+      terminal.previews = [];
+      terminal.streamRevision = 0;
       terminal.canRetry = true;
       terminal.revision++;
       this.latest = terminal;
@@ -180,6 +182,11 @@ export class FakeChatService implements ChatService {
       return;
     }
     if (current === null || current.status !== 'running') {
+      return;
+    }
+    if (this.replyScenario.startsWith('streaming')) {
+      this.advanceStreaming();
+      this.step++;
       return;
     }
     if (this.replyScenario === 'terminal_snapshot') {
@@ -201,8 +208,10 @@ export class FakeChatService implements ChatService {
       this.latest = next;
       this.messages.push(message);
       const saved = this.event('message_saved', next);
-      saved.message = message;
+      saved.message = copyMessage(message);
       saved.taskRevision = next.revision;
+      saved.streamRevision = next.streamRevision;
+      saved.committedDraftId = null;
       this.emit(saved);
       if (this.replyScenario === 'duplicate_events') {
         this.emit(saved);
@@ -213,14 +222,136 @@ export class FakeChatService implements ChatService {
     this.step++;
   }
 
+  publishPreview(draftId: string, text: string, order: number = 0): void {
+    const current = this.latest;
+    if (current === null || current.status !== 'running') {
+      return;
+    }
+    const next = copyTask(current);
+    next.streamRevision++;
+    const previous = current.previews.find((preview: ReplyPreview) => preview.draftId === draftId);
+    const preview: ReplyPreview = {
+      draftId: draftId, order: previous === undefined ? order : previous.order,
+      text: text, revision: next.streamRevision
+    };
+    next.previews = next.previews.filter((item: ReplyPreview) => item.draftId !== draftId).concat([preview]);
+    this.latest = next;
+    this.tasks.set(next.taskId, next);
+    this.eventNumber++;
+    this.emit({ id: this.eventNumber.toString(), event: 'reply_preview', chatId: next.chatId,
+      taskId: next.taskId, requestId: next.requestId, taskRevision: next.revision,
+      streamRevision: next.streamRevision,
+      preview: { draftId: preview.draftId, order: preview.order, text: preview.text, revision: preview.revision } });
+  }
+
+  discardPreview(draftId: string): void {
+    const current = this.latest;
+    if (current === null || !isActiveTask(current)) {
+      return;
+    }
+    const next = copyTask(current);
+    next.streamRevision++;
+    next.previews = next.previews.filter((item: ReplyPreview) => item.draftId !== draftId);
+    this.latest = next;
+    this.tasks.set(next.taskId, next);
+    this.eventNumber++;
+    this.emit({ id: this.eventNumber.toString(), event: 'reply_discarded', chatId: next.chatId,
+      taskId: next.taskId, requestId: next.requestId, taskRevision: next.revision,
+      streamRevision: next.streamRevision, draftId: draftId, reason: 'tool_rejected' });
+  }
+
+  savePreview(message: ChatMessage, committedDraftId: string | null, notify: boolean = true): void {
+    const current = this.latest;
+    if (current === null || !isActiveTask(current)) {
+      return;
+    }
+    const next = copyTask(current);
+    next.revision++;
+    next.streamRevision++;
+    next.savedMessages = current.savedMessages.concat([copyMessage(message)]);
+    next.previews = next.previews.filter((item: ReplyPreview) => item.draftId !== committedDraftId);
+    this.latest = next;
+    this.tasks.set(next.taskId, next);
+    this.messages.push(copyMessage(message));
+    if (notify) {
+      const event = this.event('message_saved', next);
+      event.message = copyMessage(message);
+      event.taskRevision = next.revision;
+      event.streamRevision = next.streamRevision;
+      event.committedDraftId = committedDraftId;
+      this.emit(event);
+    }
+  }
+
+  private advanceStreaming(): void {
+    const current = this.latest;
+    if (current === null) {
+      return;
+    }
+    if (this.replies.length === 0) {
+      this.finish('task_finished');
+      return;
+    }
+    const firstDraft = current.taskId + '-draft-1';
+    const secondDraft = current.taskId + '-draft-2';
+    const text = previewReplyText(this.replyScenario, this.replies[0]);
+    if (this.step === 0) {
+      const event = this.event('task_progress', current);
+      event.phase = 'processing';
+      this.emit(event);
+    } else if (this.replyScenario === 'streaming_discarded') {
+      if (this.step === 1) {
+        this.publishPreview(firstDraft, '被拒绝调用的临时正文');
+      } else if (this.step === 2) {
+        this.discardPreview(firstDraft);
+      } else if (this.step === 3) {
+        this.publishPreview(secondDraft, this.replies[0].content.slice(0, 30));
+      } else if (this.step === 4) {
+        this.publishPreview(secondDraft, this.replies[0].content);
+      } else if (this.step === 5) {
+        this.savePreview(this.replies[0], secondDraft);
+      } else {
+        this.finish('task_finished');
+      }
+    } else if (this.step === 1) {
+      this.publishPreview(firstDraft, text.slice(0, 30));
+    } else if (this.replyScenario === 'streaming_failure') {
+      this.finish('task_finished');
+    } else if (this.replyScenario === 'streaming_multiple') {
+      if (this.step === 2) {
+        this.publishPreview(secondDraft, this.replies[1].content.slice(0, 10), 1);
+      } else if (this.step === 3) {
+        this.publishPreview(firstDraft, text);
+      } else if (this.step === 4) {
+        this.publishPreview(secondDraft, this.replies[1].content, 1);
+      } else if (this.step === 5) {
+        this.savePreview(this.replies[0], firstDraft);
+      } else if (this.step === 6) {
+        this.savePreview(this.replies[1], secondDraft);
+      } else {
+        this.finish('task_finished');
+      }
+    } else if (this.step === 2) {
+      this.publishPreview(firstDraft, text);
+    } else if (this.step === 3) {
+      this.savePreview(this.replies[0], firstDraft, this.replyScenario !== 'streaming_terminal_snapshot');
+    } else if (this.replyScenario === 'streaming_terminal_snapshot') {
+      this.finish('task_snapshot');
+    } else {
+      this.finish('task_finished');
+    }
+  }
+
   private finish(kind: 'task_snapshot' | 'task_finished'): void {
     const current = this.latest;
     if (current === null) {
       return;
     }
-    const failed = this.replyScenario === 'partial_failure';
+    const failed = this.replyScenario === 'partial_failure' || this.replyScenario === 'streaming_failure';
     const terminal = copyTask(current);
     terminal.revision++;
+    terminal.previews = [];
+    terminal.streamRevision = 0;
     terminal.status = failed ? 'failed' : 'completed';
     terminal.canRetry = failed;
     if (failed) {
@@ -233,6 +364,7 @@ export class FakeChatService implements ChatService {
       terminal.outcome = 'reply';
     }
     this.latest = terminal;
+    this.tasks.set(terminal.taskId, terminal);
     this.emit(this.event(kind, terminal));
   }
 
@@ -287,7 +419,7 @@ export class FakeChatService implements ChatService {
       this.finish('task_finished');
     }
     this.maybeLoseResponse();
-    return task;
+    return copyTask(task);
   }
 
   async retry(taskId: string, requestId: string): Promise<TaskSnapshot> {
@@ -316,6 +448,8 @@ export class FakeChatService implements ChatService {
     task.status = 'running';
     task.canRetry = false;
     task.revision = 1;
+    task.streamRevision = 0;
+    task.previews = [];
     task.error = null;
     this.latest = task;
     this.tasks.set(task.taskId, task);
@@ -325,6 +459,6 @@ export class FakeChatService implements ChatService {
     this.replies = [];
     this.step = 1;
     this.maybeLoseResponse();
-    return task;
+    return copyTask(task);
   }
 }

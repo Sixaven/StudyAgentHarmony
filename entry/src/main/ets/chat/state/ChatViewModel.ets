@@ -3,7 +3,7 @@ import { ChatMessage } from '../contracts/ChatMessage';
 import { util } from '@kit.ArkTS';
 import { ChatService, ChatServiceError, ChatSubscription, SendRequest } from '../contracts/ChatService';
 import { inputError } from './InputText';
-import { ChatEvent, isActiveTask, TaskSnapshot } from '../contracts/ChatTask';
+import { ChatEvent, isActiveTask, TaskSnapshot, ReplyPreview } from '../contracts/ChatTask';
 import { ChatState } from './ChatState';
 import { mergeMessages, remainingPending } from './MessageCollection';
 
@@ -11,6 +11,10 @@ export class ChatViewModel {
   readonly state: ChatState = new ChatState();
   private service: ChatService;
   private observedRevision: number = -1;
+  private streamRevision: number = 0;
+  private previewTaskId: string = '';
+  private stoppingTaskId: string | null = null;
+  private endedDrafts: Set<string> = new Set();
   private loadGeneration: number = 0;
   private operationGeneration: number = 0;
   private draftRevision: number = 0;
@@ -39,6 +43,7 @@ export class ChatViewModel {
     try {
       const pending = this.store.read();
       this.state.hasUnconfirmed = pending !== null;
+      this.stoppingTaskId = pending !== null && pending.kind === 'stop' ? pending.taskId : null;
       if (pending !== null) {
         if (pending.kind === 'send') {
           this.state.pending = [{ requestId: pending.requestId, text: pending.text }];
@@ -68,8 +73,6 @@ export class ChatViewModel {
       }
       this.merge(snapshot.messages);
       this.state.olderCursor = snapshot.olderCursor;
-      this.state.task = null;
-      this.observedRevision = -1;
       if (snapshot.latestTask !== null) {
         this.merge(snapshot.latestTask.savedMessages);
       }
@@ -94,6 +97,7 @@ export class ChatViewModel {
   private clearPending(): void {
     this.store.clear();
     this.state.hasUnconfirmed = false;
+    this.stoppingTaskId = null;
   }
 
   dispose(): void {
@@ -114,23 +118,72 @@ export class ChatViewModel {
     this.state.pending = remainingPending(this.state.pending, this.state.messages);
   }
 
+  private resetPreviews(taskId: string): void {
+    this.previewTaskId = taskId;
+    this.streamRevision = 0;
+    this.endedDrafts.clear();
+    this.state.replyPreviews = [];
+    this.state.messagePreviewIds = new Map();
+  }
+
+  private closePreview(draftId: string): void {
+    this.endedDrafts.add(draftId);
+    this.state.replyPreviews = this.state.replyPreviews.filter((preview: ReplyPreview) => {
+      return preview.draftId !== draftId;
+    });
+  }
+
+  private copyPreview(preview: ReplyPreview): ReplyPreview {
+    return {
+      draftId: preview.draftId, order: preview.order,
+      text: preview.text, revision: preview.revision
+    };
+  }
+
   applyTask(task: TaskSnapshot | null): void {
     if (task === null) {
+      this.releaseObservation();
       this.state.task = null;
       this.observedRevision = -1;
+      this.resetPreviews('');
+      this.stoppingTaskId = null;
       this.state.phase = 'ready';
       return;
     }
+    // Saved facts are useful even when the accompanying status snapshot is old.
     this.merge(task.savedMessages);
     const current = this.state.task;
-    if (current !== null && current.taskId === task.taskId &&
-      (current.revision >= task.revision || this.observedRevision > task.revision)) {
+    const sameTask = current !== null && current.taskId === task.taskId;
+    if (sameTask && (current!.revision > task.revision || this.observedRevision > task.revision ||
+      (!isActiveTask(current) && isActiveTask(task)))) {
       return;
     }
-    this.observedRevision = task.revision;
+    if (this.previewTaskId !== task.taskId) {
+      this.releaseObservation();
+      this.resetPreviews(task.taskId);
+      this.observedRevision = -1;
+    }
+    const holdStop = this.stoppingTaskId === task.taskId && isActiveTask(task);
+    const previousPhase = this.state.phase;
+    this.observedRevision = Math.max(this.observedRevision, task.revision);
     this.state.task = task;
     this.state.notice = '';
-    if (task.status === 'running') {
+    if (!isActiveTask(task)) {
+      // Durable terminal state wins even after a restart resets the memory counter.
+      this.state.replyPreviews = [];
+      this.stoppingTaskId = null;
+    } else if (!holdStop && (task.status !== 'stopping' || this.state.replyPreviews.length === 0) &&
+      task.streamRevision >= this.streamRevision) {
+      this.streamRevision = task.streamRevision;
+      this.state.replyPreviews = task.previews.filter((preview: ReplyPreview) => {
+        return !this.endedDrafts.has(preview.draftId);
+      }).map((preview: ReplyPreview) => this.copyPreview(preview))
+        .sort((left: ReplyPreview, right: ReplyPreview) => left.order - right.order);
+    }
+    if (holdStop) {
+      // A running snapshot cannot undo an unconfirmed local stop operation.
+      this.state.phase = previousPhase === 'checking' || previousPhase === 'loading' ? 'checking' : 'stopping';
+    } else if (task.status === 'running') {
       this.state.phase = 'processing';
     } else if (task.status === 'stopping') {
       this.state.phase = 'stopping';
@@ -141,6 +194,30 @@ export class ChatViewModel {
     } else {
       this.state.phase = 'ready';
       this.state.notice = task.status === 'cancelled' ? '已停止，已保存的内容仍可阅读。' : '';
+    }
+  }
+
+  private applyReplyEvent(event: ChatEvent): void {
+    const task = this.state.task;
+    const revision = event.streamRevision ?? 0;
+    if (task === null || !isActiveTask(task) || task.taskId !== event.taskId ||
+      this.state.phase !== 'processing' ||
+      (event.taskRevision ?? 0) < this.observedRevision || revision <= this.streamRevision) {
+      return;
+    }
+    this.observedRevision = Math.max(this.observedRevision, event.taskRevision ?? 0);
+    if (event.event === 'reply_discarded' && event.draftId !== undefined) {
+      this.streamRevision = revision;
+      this.closePreview(event.draftId);
+    } else if (event.event === 'reply_preview' && event.preview !== undefined) {
+      this.streamRevision = revision;
+      if (this.endedDrafts.has(event.preview.draftId)) {
+        return;
+      }
+      const preview = this.copyPreview(event.preview);
+      const remaining = this.state.replyPreviews.filter((item: ReplyPreview) => item.draftId !== preview.draftId);
+      this.state.replyPreviews = remaining.concat([preview])
+        .sort((left: ReplyPreview, right: ReplyPreview) => left.order - right.order);
     }
   }
 
@@ -254,17 +331,34 @@ export class ChatViewModel {
     const generation = this.observationGeneration;
     const subscription = this.service.subscribe(task.taskId, {
       onEvent: (event: ChatEvent) => {
+        const current = this.state.task;
         if (generation !== this.observationGeneration || event.taskId !== task.taskId ||
-          event.chatId !== task.chatId || event.requestId !== task.requestId) {
+          event.chatId !== task.chatId || event.requestId !== task.requestId ||
+          current === null || current.taskId !== task.taskId || current.chatId !== task.chatId ||
+          current.requestId !== task.requestId) {
           return;
         }
         if (event.event === 'message_saved' && event.message !== undefined) {
           this.merge([event.message]);
+          this.streamRevision = Math.max(this.streamRevision, event.streamRevision ?? 0);
+          if (event.committedDraftId !== undefined && event.committedDraftId !== null) {
+            // A replay must not transfer the same draft again or rewrite a message association.
+            if (!this.endedDrafts.has(event.committedDraftId) &&
+              !this.state.messagePreviewIds.has(event.message.messageId)) {
+              const identities = new Map(this.state.messagePreviewIds);
+              identities.set(event.message.messageId, event.committedDraftId);
+              this.state.messagePreviewIds = identities;
+            }
+            this.closePreview(event.committedDraftId);
+          }
           if (event.taskRevision !== undefined) {
             this.observedRevision = Math.max(this.observedRevision, event.taskRevision);
           }
+        } else if (event.event === 'reply_preview' || event.event === 'reply_discarded') {
+          this.applyReplyEvent(event);
         } else if (event.event === 'task_snapshot' || event.event === 'task_finished') {
-          if (event.task !== undefined && event.task.taskId === task.taskId) {
+          if (event.task !== undefined && event.task.taskId === task.taskId &&
+            event.task.chatId === task.chatId && event.task.requestId === task.requestId) {
             this.applyTask(event.task);
             if (!isActiveTask(this.state.task)) {
               this.releaseObservation();
@@ -334,6 +428,7 @@ export class ChatViewModel {
     }
     const generation = ++this.operationGeneration;
     this.state.controlBusy = true;
+    this.stoppingTaskId = kind === 'stop' ? taskId : null;
     this.state.phase = kind === 'stop' ? 'stopping' : 'sending';
     try {
       await this.replay(operation, generation);

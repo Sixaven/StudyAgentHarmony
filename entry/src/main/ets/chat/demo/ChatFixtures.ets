@@ -1,6 +1,6 @@
 import { ChatMessage, Citation, MessagePage } from '../contracts/ChatMessage';
 import { ChatSnapshot } from '../contracts/ChatService';
-import { TaskSnapshot } from '../contracts/ChatTask';
+import { ReplyPreview, TaskSnapshot } from '../contracts/ChatTask';
 
 export function sampleMessage(id: string, sequence: number, content: string,
   role: 'user' | 'assistant' = 'assistant', requestId: string | null = null): ChatMessage {
@@ -28,8 +28,32 @@ export function sampleTask(status: 'running' | 'stopping' | 'completed' | 'faile
     chatId: 'demo-chat', taskId: 'demo-task', requestId: 'demo-request',
     userMessageId: 'demo-user', revision: revision, status: status,
     outcome: null, runtimeReason: null, reason: null, error: null,
-    savedMessages: [], previews: [], canRetry: status === 'failed'
+    savedMessages: [], streamRevision: 0, previews: [], canRetry: status === 'failed'
   };
+}
+
+export function samplePreview(draftId: string, order: number, text: string,
+  revision: number): ReplyPreview {
+  return { draftId: draftId, order: order, text: text, revision: revision };
+}
+
+// Texts are cumulative snapshots, including readable prefixes of an unfinished code fence.
+export function previewPrefixes(): string[] {
+  return ['Agent 通过', 'Agent 通过工具完成任务。\n\n```ts\nconst tools = [',
+    'Agent 通过工具完成任务。\n\n```ts\nconst tools = [search];\n```'];
+}
+
+export function samplePreviewTask(streamRevision: number, revision: number = 1,
+  taskId: string = 'demo-task'): TaskSnapshot {
+  const task = sampleTask('running', revision);
+  task.taskId = taskId;
+  task.requestId = taskId + '-request';
+  task.streamRevision = streamRevision;
+  task.previews = [
+    samplePreview(taskId + '-question', 1, '想一想：工具结果为什么还要保存？', streamRevision),
+    samplePreview(taskId + '-reply', 0, previewPrefixes()[2], streamRevision)
+  ];
+  return task;
 }
 
 export function initialChat(): ChatSnapshot {

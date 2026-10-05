@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { ChatService } from '../contracts/ChatService';
 import { FakeChatService, FakeScenario } from '../demo/FakeChatService';
+import { ReplyScenario } from '../demo/FakeReplies';
 import { ChatViewModel } from '../state/ChatViewModel';
 import { chatConfiguration, ChatConfiguration } from './ChatConfig';
 import { ChatApi } from '../transport/ChatApi';
@@ -10,19 +11,27 @@ import { DevicePendingRequestStore } from '../recovery/DevicePendingRequestStore
 
 let model: ChatViewModel | null = null;
 let transport: RcpTransport | null = null;
+let fakeService: FakeChatService | null = null;
 let attached = false;
 let foreground = false;
 let observing = false;
 
+// Explicit development selection. It is consumed only when configuration.mode is fake.
+export const fakePresentationScenario: ReplyScenario = 'streaming_multiple';
+
 export function createChatViewModel(scenario: FakeScenario = 'ready',
   config: ChatConfiguration = chatConfiguration,
-  store: PendingRequestStore = new MemoryPendingRequestStore()): ChatViewModel {
+  store: PendingRequestStore = new MemoryPendingRequestStore(),
+  replyScenario: ReplyScenario = 'normal'): ChatViewModel {
   let service: ChatService;
   if (config.mode === 'real') {
+    fakeService = null;
     transport = new RcpTransport(config);
     service = new ChatApi(transport);
   } else {
-    service = new FakeChatService(scenario);
+    fakeService = new FakeChatService(scenario);
+    fakeService.replyScenario = replyScenario;
+    service = fakeService;
   }
   return new ChatViewModel(service, store);
 }
@@ -35,7 +44,11 @@ export function initializeChat(context: common.UIAbilityContext): void {
   if (chatConfiguration.mode === 'real') {
     store = new DevicePendingRequestStore(context, chatConfiguration.baseUrl);
   }
-  model = createChatViewModel('ready', chatConfiguration, store);
+  model = createChatViewModel('ready', chatConfiguration, store, fakePresentationScenario);
+}
+
+export function getFakeChatService(): FakeChatService | null {
+  return fakeService;
 }
 
 export function getChatViewModel(): ChatViewModel {
@@ -78,6 +91,7 @@ export function destroyChat(): void {
   transport?.close();
   model = null;
   transport = null;
+  fakeService = null;
   attached = false;
   foreground = false;
   observing = false;

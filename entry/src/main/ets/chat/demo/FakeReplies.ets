@@ -1,9 +1,11 @@
-import { TaskSnapshot } from '../contracts/ChatTask';
-import { ChatMessage } from '../contracts/ChatMessage';
+import { ReplyPreview, ServiceError, TaskSnapshot } from '../contracts/ChatTask';
+import { ChatMessage, Citation } from '../contracts/ChatMessage';
 import { sampleCitation, sampleMessage } from './ChatFixtures';
 
 export type ReplyScenario = 'normal' | 'clarification' | 'no_evidence' | 'lesson_question' |
-  'partial_failure' | 'duplicate_events' | 'terminal_snapshot' | 'rejected';
+  'partial_failure' | 'duplicate_events' | 'terminal_snapshot' | 'rejected' |
+  'streaming' | 'streaming_multiple' | 'streaming_discarded' | 'streaming_failure' |
+  'streaming_final_changed' | 'streaming_terminal_snapshot';
 
 export function fakeReplies(scenario: ReplyScenario, taskId: string, requestId: string,
   sequence: number): ChatMessage[] {
@@ -25,7 +27,7 @@ export function fakeReplies(scenario: ReplyScenario, taskId: string, requestId: 
   if (scenario !== 'clarification' && scenario !== 'no_evidence') {
     reply.citations = [sampleCitation('1'), sampleCitation('2')];
   }
-  if (scenario === 'lesson_question') {
+  if (scenario === 'lesson_question' || scenario === 'streaming_multiple') {
     const question = sampleMessage(taskId + '-question', sequence + 1,
       '想一想：为什么保存工具结果后，还需要让模型决定下一步？', 'assistant', requestId);
     question.taskId = taskId;
@@ -35,11 +37,57 @@ export function fakeReplies(scenario: ReplyScenario, taskId: string, requestId: 
   return [reply];
 }
 
+export function previewReplyText(scenario: ReplyScenario, message: ChatMessage): string {
+  if (scenario === 'streaming_final_changed') {
+    return '这是仍在生成的讲解。\n\n```ts\nconst draft = true;\n```';
+  }
+  return message.content;
+}
+
+function copyCitation(citation: Citation): Citation {
+  return {
+    citationId: citation.citationId, label: citation.label, title: citation.title,
+    originalUrl: citation.originalUrl, sourceType: citation.sourceType,
+    publishedAt: citation.publishedAt, text: citation.text,
+    documentVersionId: citation.documentVersionId, chunkId: citation.chunkId,
+    location: {
+      sectionPath: citation.location.sectionPath.slice(), start: citation.location.start,
+      end: citation.location.end, anchor: citation.location.anchor
+    }
+  };
+}
+
+export function copyMessage(message: ChatMessage): ChatMessage {
+  return {
+    messageId: message.messageId, chatId: message.chatId, sequence: message.sequence,
+    role: message.role, format: message.format, content: message.content,
+    createdAt: message.createdAt, requestId: message.requestId, taskId: message.taskId,
+    origin: message.origin, draftId: message.draftId,
+    citations: message.citations.map((citation: Citation) => copyCitation(citation))
+  };
+}
+
+function copyError(error: ServiceError | null): ServiceError | null {
+  if (error === null) {
+    return null;
+  }
+  const result: ServiceError = { code: error.code, message: error.message };
+  if (error.details !== undefined) {
+    result.details = { existingTaskId: error.details.existingTaskId };
+  }
+  return result;
+}
+
 export function copyTask(task: TaskSnapshot): TaskSnapshot {
   return {
     chatId: task.chatId, taskId: task.taskId, requestId: task.requestId,
     userMessageId: task.userMessageId, revision: task.revision, status: task.status,
     outcome: task.outcome, runtimeReason: task.runtimeReason, reason: task.reason,
-    error: task.error, savedMessages: task.savedMessages.slice(), previews: [], canRetry: task.canRetry
+    error: copyError(task.error),
+    savedMessages: task.savedMessages.map((message: ChatMessage) => copyMessage(message)),
+    streamRevision: task.streamRevision,
+    previews: task.previews.map((preview: ReplyPreview): ReplyPreview => {
+      return { draftId: preview.draftId, order: preview.order, text: preview.text, revision: preview.revision };
+    }), canRetry: task.canRetry
   };
 }

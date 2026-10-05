@@ -1,5 +1,5 @@
 import { ChatMessage, Citation, CitationLocation } from '../contracts/ChatMessage';
-import { TaskSnapshot, ServiceError, TaskStatus } from '../contracts/ChatTask';
+import { TaskSnapshot, ServiceError, TaskStatus, ReplyPreview } from '../contracts/ChatTask';
 import { protocolError } from './ApiError';
 
 // JSON enters as Object, never as an already trusted DTO.
@@ -128,13 +128,36 @@ export function messages(value: Object, chatId?: string): ChatMessage[] {
   return result;
 }
 
+export function replyPreview(value: Object): ReplyPreview {
+  const raw = object(value);
+  return {
+    draftId: text(raw['draftId'], true), order: integer(raw['order']),
+    text: text(raw['text']), revision: integer(raw['revision'])
+  };
+}
+
 export function task(value: Object): TaskSnapshot {
   const raw = object(value);
   const chatId = text(raw['chatId'], true);
-  if (typeof raw['canRetry'] !== 'boolean' || array(raw['previews']).length !== 0) {
+  const previews = array(raw['previews']).map((value: Object) => replyPreview(value));
+  const streamRevision = raw['streamRevision'] === undefined ? 0 : integer(raw['streamRevision']);
+  const draftIds = new Set<string>();
+  const orders = new Set<number>();
+  for (const preview of previews) {
+    if (preview.revision === 0 || preview.revision > streamRevision ||
+      draftIds.has(preview.draftId) || orders.has(preview.order)) {
+      throw protocolError();
+    }
+    draftIds.add(preview.draftId);
+    orders.add(preview.order);
+  }
+  if (typeof raw['canRetry'] !== 'boolean') {
     throw protocolError();
   }
   const status = choice(raw['status'], ['running', 'stopping', 'completed', 'failed', 'cancelled']) as TaskStatus;
+  if (status !== 'running' && status !== 'stopping' && previews.length > 0) {
+    throw protocolError();
+  }
   const result: TaskSnapshot = {
     chatId: chatId, taskId: text(raw['taskId'], true), requestId: text(raw['requestId'], true),
     userMessageId: text(raw['userMessageId'], true), revision: integer(raw['revision']),
@@ -143,7 +166,7 @@ export function task(value: Object): TaskSnapshot {
       choice(raw['outcome'], ['reply', 'display', 'needs_clarification', 'no_evidence']) as ('reply' | 'display' | 'needs_clarification' | 'no_evidence' | null),
     runtimeReason: nullableText(raw['runtimeReason']), reason: nullableText(raw['reason']),
     error: raw['error'] === null ? null : serviceError(raw['error']),
-    savedMessages: messages(raw['savedMessages'], chatId), previews: [],
+    savedMessages: messages(raw['savedMessages'], chatId), streamRevision: streamRevision, previews: previews,
     canRetry: raw['canRetry'] as boolean
   };
   if (result.canRetry && status !== 'failed' && status !== 'cancelled') {

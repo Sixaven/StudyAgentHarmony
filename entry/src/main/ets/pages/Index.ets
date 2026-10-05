@@ -50,6 +50,9 @@ struct Index {
       Column() {
         MessageList({
           messages: this.chat.messages, pending: this.chat.pending,
+          taskId: this.chat.task?.taskId ?? '',
+          previews: this.chat.replyPreviews, previewsFrozen: this.chat.previewsFrozen,
+          messagePreviewIds: this.chat.messagePreviewIds,
           hasOlder: this.chat.olderCursor !== null, loadingOlder: this.chat.loadingOlder,
           onLoadOlder: () => { this.viewModel.loadOlder(); },
           onSources: (citations: Citation[]) => {

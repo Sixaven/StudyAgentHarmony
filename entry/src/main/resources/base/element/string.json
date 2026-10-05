@@ -87,6 +87,14 @@
     {
       "value": "本次生成未完成，已保存的内容仍可阅读。",
       "name": "chat_failed"
+    },
+    {
+      "value": "生成中…",
+      "name": "chat_generating"
+    },
+    {
+      "value": "等待确认…",
+      "name": "chat_preview_frozen"
     }
   ]
 }

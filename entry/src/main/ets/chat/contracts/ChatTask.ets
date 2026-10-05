@@ -15,6 +15,7 @@ export interface ServiceError {
 
 export interface ReplyPreview {
   draftId: string;
+  order: number;
   text: string;
   revision: number;
 }
@@ -31,19 +32,25 @@ export interface TaskSnapshot {
   reason: string | null;
   error: ServiceError | null;
   savedMessages: ChatMessage[];
+  streamRevision: number;
   previews: ReplyPreview[];
   canRetry: boolean;
 }
 
 export interface ChatEvent {
   id: string;
-  event: 'task_snapshot' | 'task_progress' | 'message_saved' | 'task_finished';
+  event: 'task_snapshot' | 'task_progress' | 'reply_preview' | 'reply_discarded' | 'message_saved' | 'task_finished';
   chatId: string;
   taskId: string;
   requestId: string;
   task?: TaskSnapshot;
   message?: ChatMessage;
   taskRevision?: number;
+  streamRevision?: number;
+  preview?: ReplyPreview;
+  draftId?: string;
+  committedDraftId?: string | null;
+  reason?: 'invalid_generation' | 'tool_rejected' | 'superseded' | 'preview_unavailable';
   phase?: ProgressPhase;
 }
 

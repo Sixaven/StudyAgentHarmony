@@ -18,16 +18,26 @@ export class SseDecoder {
   private data: string[] = [];
   private event: string = '';
   private id: string = '';
-  private frameSize: number = 0;
+  private frameBytes: number = 0;
+  private resetFrame: boolean = false;
   private limit: number;
 
-  constructor(limit: number = 1024 * 1024) {
+  constructor(limit: number = 8 * 1024 * 1024) {
     this.limit = limit;
   }
 
   push(bytes: Uint8Array, receive: (frame: SseFrame) => void): void {
     for (let index = 0; index < bytes.length; index++) {
       const byte = bytes[index];
+      // A trailing LF belongs to the preceding CR-delimited frame.
+      if (this.resetFrame && !(this.afterCr && this.remaining === 0 && byte === 0x0a)) {
+        this.frameBytes = 0;
+        this.resetFrame = false;
+      }
+      this.frameBytes++;
+      if (this.frameBytes > this.limit) {
+        throw protocolError();
+      }
       if (this.remaining > 0) {
         if (byte < 0x80 || byte > 0xbf) {
           throw protocolError();
@@ -86,9 +96,6 @@ export class SseDecoder {
       return;
     }
     this.line += value;
-    if (this.line.length + this.frameSize > this.limit) {
-      throw protocolError();
-    }
   }
 
   private completeLine(receive: (frame: SseFrame) => void): void {
@@ -100,7 +107,7 @@ export class SseDecoder {
       this.id = '';
       this.event = '';
       this.data = [];
-      this.frameSize = 0;
+      this.resetFrame = true;
       if (hasData) {
         receive(frame);
       }
@@ -108,10 +115,6 @@ export class SseDecoder {
     }
     if (line.startsWith(':')) {
       return;
-    }
-    this.frameSize += line.length + 1;
-    if (this.frameSize > this.limit) {
-      throw protocolError();
     }
     const separator = line.indexOf(':');
     const field = separator < 0 ? line : line.substring(0, separator);

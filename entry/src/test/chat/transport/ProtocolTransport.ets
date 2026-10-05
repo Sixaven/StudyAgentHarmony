@@ -1,5 +1,5 @@
 import { ChatMessage } from '../../../main/ets/chat/contracts/ChatMessage';
-import { TaskSnapshot } from '../../../main/ets/chat/contracts/ChatTask';
+import { TaskSnapshot, ReplyPreview } from '../../../main/ets/chat/contracts/ChatTask';
 import { ChatTransport, HttpReply, ByteObserver } from '../../../main/ets/chat/transport/RcpTransport';
 import { ChatServiceError, ChatSubscription } from '../../../main/ets/chat/contracts/ChatService';
 import { networkError } from '../../../main/ets/chat/transport/ApiError';
@@ -61,6 +61,11 @@ export interface SsePayload {
   task?: TaskSnapshot;
   message?: ChatMessage;
   taskRevision?: number;
+  streamRevision?: number;
+  preview?: ReplyPreview;
+  draftId?: string;
+  committedDraftId?: string | null;
+  reason?: string;
   phase?: string;
 }
 
