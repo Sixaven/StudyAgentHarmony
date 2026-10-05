@@ -26,3 +26,21 @@ DebugTraceValidation.tool -> nullableString。原因是把可为空字符串的�
 
 原始运行日志保存在未跟踪的 `.test/debug-ui/`：
 m1-red.log、m1-edge-red.log、m1-green-final.log、m1-assemble-2.log。
+
+## M2：只读详情与模型调用快照
+
+先写 6 个读取行为测试，运行失败：缺少四个详情 ViewModel，ERROR:16。
+实现后 137 个用例通过，再先补两个关键失败场景并记录红测：
+
+- 分页期间进程变化：reloadsFirstPageWhenProcessChangesDuringPaging 期望 instance-b，
+  实际 instance-a；修复为重新取得指定任务并从 after=0 重读一次，连续变化时停止并提示。
+- 旧任务已不存在：clearsMissingTaskAndReadsCurrentLatest 期望 task-b，实际 task-a；
+  修复为明确 not_found 后清旧选择、事件及游标，并读取当前 latest。
+
+新增快照复制检查，确认 usage 未返回时不产生虚构的零 tokens，保留脚本与截断提示。
+最终 Hypium 140 个用例全部通过；M2 新增 9 个。
+环境、执行/工具、学习事实和调用预览详情完成应用包编译；
+真实剪贴板交互与设备页面检查仍留到 M4。
+
+原始日志：m2-red.log、m2-cache-red.log、m2-missing-task-red.log、
+m2-green-final.log、m2-assemble-final.log（均位于 .test/debug-ui）。

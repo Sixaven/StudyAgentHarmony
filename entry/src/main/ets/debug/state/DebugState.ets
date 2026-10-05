@@ -3,6 +3,8 @@ import { DebugCapabilities } from '../contracts/DebugData';
 @ObservedV2
 export class DebugState {
   @Trace sheetVisible: boolean = false;
+  @Trace returning: boolean = false;
+  @Trace returnDetail: DebugFeatureId | null = null;
   @Trace detail: DebugFeatureId | null = null;
   @Trace notice: string = '';
   @Trace capabilities: DebugCapabilities | null = null;

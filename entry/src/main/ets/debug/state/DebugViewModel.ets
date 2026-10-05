@@ -23,6 +23,8 @@ export class DebugViewModel {
   openList(): void {
     this.closeSources();
     this.invalidate();
+    this.state.returning = false;
+    this.state.returnDetail = null;
     this.state.detail = null;
     this.state.sheetVisible = true;
   }
@@ -33,14 +35,32 @@ export class DebugViewModel {
     }
     this.invalidate();
     this.state.sheetVisible = false;
+    this.state.returning = false;
+    this.state.returnDetail = null;
     this.state.detail = id;
   }
+  openRelatedDetail(id: DebugFeatureId, from: DebugFeatureId): void {
+    this.openDetail(id);
+    this.state.returnDetail = from;
+  }
   back(): void {
+    if (this.state.returnDetail !== null) {
+      const previous = this.state.returnDetail;
+      this.invalidate();
+      this.state.returning = false;
+      this.state.returnDetail = null;
+      this.state.returning = true;
+      this.state.detail = previous;
+      this.state.sheetVisible = false;
+      return;
+    }
     this.openList();
   }
   close(): void {
     this.invalidate();
     this.state.sheetVisible = false;
+    this.state.returning = false;
+    this.state.returnDetail = null;
     this.state.detail = null;
   }
 }
