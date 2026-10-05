@@ -238,3 +238,59 @@ $env:NODE_HOME = 'D:/Harmony/IDE/DevEco Studio/tools/node'
 本机为 DevEco Studio 6.0.0.858、Mate 70 Pro / HarmonyOS 6.0.0.48（API 20）模拟器。键盘缩放、列表阅读与来源弹层均已实测；Markdown 子集沿用 M2，没有扩大语法范围。外链成功打开仍受模拟器缺少浏览器限制，不将来源弹层通过写作浏览器打开成功。没有执行跨 SDK 兼容扫描、真机签名发布或真实模型质量评估。
 
 补充集成修正：RcpTransport 将配置验证移至请求入口，错误配置由页面加载失败状态展示，不在 Ability 初始化时崩溃；新增对应本地回归检查。
+
+
+## 2026-10-04 流式协议与客户端预览接入
+
+本轮客户端新增 v0.4 的 streamRevision、reply_preview、reply_discarded 和 message_saved.committedDraftId；正式消息 draftId 仍为 null。ReplyPreview.revision 使用该次发布的 streamRevision，累计全文替换同一 draftId，预览独立于正式消息和用户输入草稿。TaskSnapshot 的持久 revision 不随预览变化。
+
+已接入多预览气泡、Repeat 动态正文绑定、约 100 ms Markdown 合并刷新、代码展开状态转移和底部跟随。停止或断线冻结临时内容；重连取当前快照，终态先合并已保存成果再清预览，重启后的 streamRevision=0 同样生效。后台只解除观察，不停止服务端任务。旧空预览服务缺少 streamRevision 时兼容 0，旧保存事件缺少 committedDraftId 时兼容 null。
+
+模拟服务增加 streaming、streaming_multiple、streaming_discarded、streaming_failure 明确场景，支持手动 advance；新增 PreviewProtocol、PreviewFlow、PreviewRecovery 并注册到 Hypium 入口。Agent 的模型片段、教学正文投影及追问生产器 F01–F03 尚未接入，不将模拟场景当作真实模型流式验收。
+
+本轮可执行检查：Code Linter 0 错误、6 条原有组件拆分建议。build 与 Hypium test 均在 SDK 资源编译阶段因 libimage_transcoder_shared.dll 依赖加载失败（126）阻断，未到 ArkTS 编译或执行测试；不使用旧 test_result.txt 作为本轮通过证据。只临时调整验证进程的 DLL 搜索路径，未修改 SDK、系统配置或用户 ChatConfig.ets。完整 SDK 构建、Hypium 执行和设备呈现复核仍需在该依赖恢复后完成。
+
+
+## 2026-10-05 F08/F09 UI 流式交付
+
+已完成规划库 docs/tasks/streaming/ui-streaming-tasks.md 的两个 Milestone、四个 Task。F08 消费既有校验后事件，完善任务/版本隔离、累计全文替换、保存和丢弃归并、终态优先以及提交关联缓存释放；F09 负责气泡、Markdown、代码状态、展示刷新和阅读位置。
+
+调用链为 ChatService → ChatViewModel/ChatState → MessageList/PreviewRefresh → ReplyPreviewItem/MarkdownContent/CodeBlock。预览直接传入独立组件，不构造 ChatMessage。约 100 ms 只合并展示，新增、提交、丢弃和终态立即刷新。代码状态由 ReplyPresentationState 按预览身份保存，仅按 committedDraftId 显式转移一次到正式 messageId。MarkdownParser 现有前缀降级可满足要求，新增检查后直接复用。
+
+设备上发现，同 key 下替换普通对象会保留旧正文；展示层改为稳定 V2 可观察对象，更新预览、Markdown 块和行内片段的字段。历史分页还会在布局结束后依据真正可见的正式消息补偿位移，避免固定历史按钮成为错误锚点。正文增长、布局缩放不代表用户主动滚动。
+
+### 模拟入口与设备检查
+
+ChatConfig 明确设为 fake 时，ChatDependencies.fakePresentationScenario 选择流式固定样例，当前为 streaming_multiple；createChatViewModel 的普通调用仍默认 normal。FakeChatService 支持 autoAdvance=false 和 advance() 手动推进，新增 streaming_final_changed 与 streaming_terminal_snapshot。real 模式不返回模拟服务，也不自动降级。
+
+PreviewView 仅在 fake 配置与 -s previewMock true 同时成立时注册。先构建并安装匹配 fake 配置的主 HAP 与 ohosTest HAP，再运行：
+
+~~~powershell
+& 'D:/Harmony/IDE/DevEco Studio/sdk/default/openharmony/toolchains/hdc.exe' -t 127.0.0.1:5555 shell 'aa test -b com.example.studyagent -m entry_test -s unittest OpenHarmonyTestRunner -s previewMock true -s timeout 60000 -w 120'
+~~~
+
+本轮在源码一致的隔离副本明确启用 fake，真实工程 ChatConfig 保持原有 real 值和地址。测试用例操作前会回到最新；阅读检查再用真实上滑建立阅读意图，验证分页、正文增长和实际键盘 RESIZE 前后的可见消息位置。有限推进清理同时注册在 beforeEach/afterEach，避免某项抛异常后影响下一项。预览气泡和来源按钮使用明确的组件 ID，不以已有历史来源按钮代替新消息检查。
+
+### 本轮实际结果
+
+- 实际工程 Hypium：118 项通过，0 失败、0 错误。保留原协议、停止与恢复断言；两份 streaming 检查改用既有 RecoverySupport.createModel 注入唯一测试编号，解决 SDK UUID 替身导致的请求冲突。
+- 实际工程 API 20：default 主 HAP、ohosTest HAP 均构建通过。
+- CodeLinter：按现有工程配置扫描主源码，0 错误、0 警告、0 建议，JSON 报告为空。
+- 已有 Mate 70 Pro / HarmonyOS 6.0.0.48（API 20）模拟器：5 项通过，0 失败、0 错误。其中新增 PreviewView 3 项覆盖多预览与保存替换、代码展开转移、丢弃替换与正式来源，以及分页/增长/键盘/返回最新；原 Ability 与 ChatFlow 两项保留通过。
+- ohosTest 辅助函数仍有 SDK 可抛异常提示，异常由 Hypium 报告；本轮执行无失败。
+
+记录保存在 .test/ui-streaming/，包含 hypium-result.txt、preview-device.log、两个 assembleHap 日志、code-linter.json 与源文件合并哈希。设备检查完成后已恢复安装实际工程配置的主包和测试包，没有启动在线应用。此次没有真实 API、SQLite 或模型调用，不作为 F14 联合验收。
+
+本机 restool 的 DLL 加载问题通过同 API 20 原始工具的临时副本及进程内启动重定向绕过，SDK、系统设置和工程构建配置均保持原值。临时入口为 C:/Users/K/AppData/Local/Temp/studyagent-ui-f08-f09-bb91fde00a464553beb9a715d84d039e/run-hvigor.ps1，使用 -ProjectRoot D:/Harmony/Project/StudyAgent -BuildTask test；临时目录清理后需重建工具副本或修复本机 SDK 环境。
+
+合并时逐文件核对并保留现有 F06 协议实现，以及 stoppingTaskId、holdStop、停止冻结和 processing 门禁。已有 Repeat 继续使用，并补齐可观察数据；原预览伪消息调整为独立组件与显式状态转移。业务层、Agent 层、README 和现有 real 配置均未由本轮修改。没有新增公开契约协商事项。
+
+## 2026-10-05 F14 流式联合验收
+
+StreamingReal 在 real 配置与 streamingReal 测试开关同时成立时注册，连接实际 RCP、HTTP/SSE、Agent 和独立 SQLite 数据库。慢供应商输出由后端验收 fixture 控制，不代表真实模型教学质量。
+
+manual 与 langchain 各通过 2 项设备测试：累计预览先于正式消息、保存替换、断开观察后重连、失败重试复用成果、停止清理，以及服务端重启和应用重开恢复。独立真实 DeepSeek 冒烟另通过 4 项，覆盖两种引擎的学习正文和追问流式输出。后端全量回归 346 项通过；UI 既有 118 项 Hypium、5 项 fake 设备检查和主包／测试包构建结果保留有效。
+
+复跑时先构建两端并安装匹配 real 配置的主包与 ohosTest 包，再在后端工程执行 scripts/acceptance/streaming/device.ps1 -Engine manual 或 -Engine langchain。真实供应商入口为 dist/scripts/acceptance/streaming/real-smoke.js，使用本机环境文件加载密钥。验收使用隔离数据目录，不接入开发业务数据库。详细报告位于后端 docs/tasks/streaming/streaming-joint-acceptance.md。
+
+当前工程的本地 ChatConfig 未修改。验收临时后端已关闭，专用端口转发已清理；运行日志、隔离数据库、密钥及构建产物不纳入源码提交。
