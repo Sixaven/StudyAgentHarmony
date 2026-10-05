@@ -1,3 +1,10 @@
+import { getDebugViewModel } from '../debug/bootstrap/DebugDependencies';
+import { debugConfiguration } from '../debug/bootstrap/DebugConfig';
+import { DebugViewModel } from '../debug/state/DebugViewModel';
+import { DebugState } from '../debug/state/DebugState';
+import { DebugButton } from '../debug/components/DebugButton';
+import { DebugSheet } from '../debug/components/DebugSheet';
+import { DebugDetailHost } from '../debug/components/DebugDetailHost';
 import { chatConfiguration } from '../chat/bootstrap/ChatConfig';
 import { Citation } from '../chat/contracts/ChatMessage';
 import { SourceSheet } from '../chat/sources/SourceSheet';
@@ -14,6 +21,8 @@ import { RequestStatus } from '../chat/components/RequestStatus';
 struct Index {
   private viewModel: ChatViewModel = getChatViewModel();
   @Local chat: ChatState = this.viewModel.state;
+  private debugModel: DebugViewModel = getDebugViewModel();
+  @Local debug: DebugState = this.debugModel.state;
   @Local sourcesVisible: boolean = false;
   @Local selectedSources: Citation[] = [];
 
@@ -22,60 +31,100 @@ struct Index {
     SourceSheet({ citations: this.selectedSources })
   }
 
+  @Builder
+  debugContent() {
+    DebugSheet({ model: this.debugModel, state: this.debug })
+  }
+
+  onBackPress(): boolean {
+    if (this.debug.detail !== null) {
+      this.debugModel.back();
+      return true;
+    }
+    if (this.debug.sheetVisible) {
+      this.debugModel.close();
+      return true;
+    }
+    return false;
+  }
+
   aboutToAppear(): void {
+    this.debugModel.setSourceCloser(() => {
+      this.sourcesVisible = false;
+    });
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
     attachChatPage();
   }
 
   aboutToDisappear(): void {
+    this.debugModel.close();
     detachChatPage();
   }
 
   build() {
-    Column() {
-      Row() {
-        Column({ space: 3 }) {
-          Text($r('app.string.chat_title')).fontSize(23).fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.chat_text'))
-          Text($r('app.string.chat_subtitle')).fontSize(12)
-            .fontColor($r('app.color.chat_secondary'))
-        }.alignItems(HorizontalAlign.Start)
-        Blank()
-        Text(chatConfiguration.mode === 'fake' ? '模拟预览' : '在线服务').fontSize(11)
-          .fontColor($r('app.color.chat_accent'))
-          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-          .backgroundColor($r('app.color.chat_bubble')).borderRadius(12)
-      }.padding({ left: 22, right: 22, top: 16, bottom: 16 }).width('100%')
-      Divider().color($r('app.color.chat_border'))
+    Stack({ alignContent: Alignment.BottomEnd }) {
       Column() {
-        MessageList({
-          messages: this.chat.messages, pending: this.chat.pending,
-          taskId: this.chat.task?.taskId ?? '',
-          previews: this.chat.replyPreviews, previewsFrozen: this.chat.previewsFrozen,
-          messagePreviewIds: this.chat.messagePreviewIds,
-          hasOlder: this.chat.olderCursor !== null, loadingOlder: this.chat.loadingOlder,
-          onLoadOlder: () => { this.viewModel.loadOlder(); },
-          onSources: (citations: Citation[]) => {
-            this.selectedSources = citations;
-            this.sourcesVisible = true;
-          },
-          onLinkError: (message: string) => { this.chat.notice = message; }
+        Row() {
+          Column({ space: 3 }) {
+            Text($r('app.string.chat_title')).fontSize(23).fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.chat_text'))
+            Text($r('app.string.chat_subtitle')).fontSize(12)
+              .fontColor($r('app.color.chat_secondary'))
+          }.alignItems(HorizontalAlign.Start)
+          Blank()
+          Text(chatConfiguration.mode === 'fake' ? '模拟预览' : '在线服务').fontSize(11)
+            .fontColor($r('app.color.chat_accent'))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.chat_bubble')).borderRadius(12)
+        }.padding({ left: 22, right: 22, top: 16, bottom: 16 }).width('100%')
+        Divider().color($r('app.color.chat_border'))
+        Stack({ alignContent: Alignment.BottomEnd }) {
+          MessageList({
+            messages: this.chat.messages, pending: this.chat.pending,
+            taskId: this.chat.task?.taskId ?? '',
+            previews: this.chat.replyPreviews, previewsFrozen: this.chat.previewsFrozen,
+            messagePreviewIds: this.chat.messagePreviewIds,
+            hasOlder: this.chat.olderCursor !== null, loadingOlder: this.chat.loadingOlder,
+            onLoadOlder: () => { this.viewModel.loadOlder(); },
+            onSources: (citations: Citation[]) => {
+              this.debugModel.close();
+              this.selectedSources = citations;
+              this.sourcesVisible = true;
+            },
+            onLinkError: (message: string) => { this.chat.notice = message; }
+          })
+          if (debugConfiguration.enabled && !this.debug.sheetVisible && this.debug.detail === null) {
+            DebugButton({ onOpen: () => {
+              this.getUIContext().getFocusController().clearFocus();
+              this.debugModel.openList();
+            } }).margin({ right: 16, bottom: 8 })
+          }
+        }.layoutWeight(1).width('100%')
+        RequestStatus({
+          unconfirmed: this.chat.hasUnconfirmed, phase: this.chat.phase, notice: this.chat.notice,
+          canRetryLoad: this.chat.canRetryLoad, canRetry: this.chat.canRetry,
+          onRetry: () => { this.viewModel.requestRetry(); }
         })
-      }.layoutWeight(1).width('100%')
-      RequestStatus({
-        unconfirmed: this.chat.hasUnconfirmed, phase: this.chat.phase, notice: this.chat.notice,
-        canRetryLoad: this.chat.canRetryLoad, canRetry: this.chat.canRetry,
-        onRetry: () => { this.viewModel.requestRetry(); }
-      })
-      Composer({
-        stopping: this.chat.phase === 'stopping', draft: this.chat.draft, canSend: this.chat.canSend, canStop: this.chat.canStop,
-        onDraftChange: (text: string) => this.viewModel.setDraft(text),
-        onSend: () => this.viewModel.requestSend(),
-        onStop: () => this.viewModel.requestStop()
-      })
-    }
-    .width('100%').height('100%')
-    .backgroundColor($r('app.color.chat_background'))
-    .bindSheet($$this.sourcesVisible, this.sourcesContent(), { height: '70%', showClose: true })
+        Composer({
+          stopping: this.chat.phase === 'stopping', draft: this.chat.draft, canSend: this.chat.canSend, canStop: this.chat.canStop,
+          onDraftChange: (text: string) => this.viewModel.setDraft(text),
+          onSend: () => this.viewModel.requestSend(),
+          onStop: () => this.viewModel.requestStop()
+        })
+      }
+      .width('100%').height('100%')
+      .backgroundColor($r('app.color.chat_background'))
+      .bindSheet($$this.sourcesVisible, this.sourcesContent(), { height: '70%', showClose: true })
+
+      if (this.debug.detail !== null) {
+        DebugDetailHost({ model: this.debugModel, state: this.debug })
+      }
+    }.width('100%').height('100%')
+    .bindSheet($$this.debug.sheetVisible, this.debugContent(), { height: '50%', showClose: true,
+      onDisappear: () => {
+        if (this.debug.detail === null) {
+          this.debugModel.invalidate();
+        }
+      } })
   }
 }

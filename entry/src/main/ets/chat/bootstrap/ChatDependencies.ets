@@ -5,7 +5,7 @@ import { ReplyScenario } from '../demo/FakeReplies';
 import { ChatViewModel } from '../state/ChatViewModel';
 import { chatConfiguration, ChatConfiguration } from './ChatConfig';
 import { ChatApi } from '../transport/ChatApi';
-import { RcpTransport } from '../transport/RcpTransport';
+import { ChatTransport, RcpTransport } from '../transport/RcpTransport';
 import { PendingRequestStore, MemoryPendingRequestStore } from '../recovery/PendingRequestStore';
 import { DevicePendingRequestStore } from '../recovery/DevicePendingRequestStore';
 
@@ -95,4 +95,11 @@ export function destroyChat(): void {
   attached = false;
   foreground = false;
   observing = false;
+}
+
+export function getChatTransport(): ChatTransport {
+  if (transport === null) {
+    throw new Error('真实聊天通信尚未初始化。');
+  }
+  return transport;
 }

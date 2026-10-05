@@ -1,3 +1,5 @@
+import debugApiTest from './debug/transport/DebugApi.test';
+import debugPanelTest from './debug/state/DebugPanel.test';
 import previewMergeTest from './chat/preview/PreviewMerge.test';
 import clientPreviewFlowTest from './chat/preview/PreviewFlow.test';
 import presentationStateTest from './chat/preview/PresentationState.test';
@@ -17,6 +19,8 @@ import localUnitTest from './LocalUnit.test';
 import chatStateTest from './chat/state/ChatState.test';
 
 export default function testsuite() {
+  debugApiTest();
+  debugPanelTest();
   localUnitTest();
   previewMergeTest();
   clientPreviewFlowTest();
