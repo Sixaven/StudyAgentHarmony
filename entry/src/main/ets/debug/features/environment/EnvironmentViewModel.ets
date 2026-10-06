@@ -31,6 +31,8 @@ export class EnvironmentViewModel {
     const generation = ++this.generation;
     const started = Date.now();
     this.state.loading = true;
+    this.state.compatible = false;
+    this.changed(null);
     this.state.notice = '';
     this.state.attemptedAt = new Date(started).toISOString();
     try {

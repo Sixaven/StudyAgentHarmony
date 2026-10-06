@@ -6,6 +6,19 @@ export class DebugViewModel {
   private invalidators: (() => void)[] = [];
   private resetCleaner: () => void = () => {};
   private closeSources: () => void;
+  private checkEnvironment: () => void = () => {};
+  setEnvironmentCheck(callback: () => void): void {
+    this.checkEnvironment = callback;
+  }
+  canReset(chatId: string | null, barrier: boolean, hasIntent: boolean, busy: boolean): boolean {
+    if (busy) {
+      return false;
+    }
+    if (hasIntent) {
+      return true;
+    }
+    return this.state.capabilities?.resetLearning === true && chatId !== null && !barrier;
+  }
   constructor(closeSources: () => void = () => {}) {
     this.closeSources = closeSources;
   }
@@ -38,6 +51,7 @@ export class DebugViewModel {
     this.state.returnDetail = null;
     this.state.detail = null;
     this.state.sheetVisible = true;
+    this.checkEnvironment();
   }
   openDetail(id: DebugFeatureId): void {
     if (id === 'reset-learning') {

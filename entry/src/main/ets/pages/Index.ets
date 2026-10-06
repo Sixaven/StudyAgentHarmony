@@ -1,5 +1,7 @@
 import { getResetController } from '../debug/bootstrap/DebugDependencies';
 import { ResetController } from '../debug/features/reset/ResetController';
+import { FloatingButtonPosition } from '../debug/state/FloatingButtonPosition';
+import { ResetConfirm } from '../debug/features/reset/ResetConfirm';
 import { ResetState } from '../debug/features/reset/ResetState';
 import { getDebugViewModel } from '../debug/bootstrap/DebugDependencies';
 import { debugConfiguration } from '../debug/bootstrap/DebugConfig';
@@ -28,6 +30,7 @@ struct Index {
   private resetController: ResetController = getResetController();
   @Local reset: ResetState = this.resetController.state;
   @Local debug: DebugState = this.debugModel.state;
+  @Local debugPosition: FloatingButtonPosition = new FloatingButtonPosition();
   @Local sourcesVisible: boolean = false;
   @Local selectedSources: Citation[] = [];
 
@@ -41,7 +44,18 @@ struct Index {
     DebugSheet({ model: this.debugModel, state: this.debug })
   }
 
+  @Builder
+  resetConfirmation() {
+    ResetConfirm({ model: this.resetController, state: this.reset,
+      allowed: this.debugModel.canReset(this.chat.chatId, this.chat.resetBarrier,
+        this.reset.hasIntent, this.reset.busy) })
+  }
+
   onBackPress(): boolean {
+    if (this.reset.confirmationVisible) {
+      this.resetController.cancelConfirmation();
+      return true;
+    }
     if (this.debug.detail !== null) {
       this.debugModel.back();
       return true;
@@ -87,7 +101,7 @@ struct Index {
             .backgroundColor($r('app.color.chat_bubble')).borderRadius(12)
         }.padding({ left: 22, right: 22, top: 16, bottom: 16 }).width('100%')
         Divider().color($r('app.color.chat_border'))
-        Stack({ alignContent: Alignment.BottomEnd }) {
+        Stack({ alignContent: Alignment.TopStart }) {
           MessageList({
             messages: this.chat.messages, pending: this.chat.pending,
             taskId: this.chat.task?.taskId ?? '',
@@ -103,12 +117,15 @@ struct Index {
             onLinkError: (message: string) => { this.chat.notice = message; }
           })
           if (debugConfiguration.enabled && !this.debug.sheetVisible && this.debug.detail === null) {
-            DebugButton({ onOpen: () => {
+            DebugButton({ location: this.debugPosition, onOpen: () => {
               this.getUIContext().getFocusController().clearFocus();
               this.debugModel.openList();
-            } }).margin({ right: 16, bottom: 8 })
+            } })
           }
         }.layoutWeight(1).width('100%')
+          .onAreaChange((_previous: Area, current: Area) => {
+            this.debugPosition.resize(Number(current.width), Number(current.height));
+          })
         RequestStatus({
           unconfirmed: this.chat.hasUnconfirmed, phase: this.chat.phase, notice: this.chat.notice,
           canRetryLoad: this.chat.canRetryLoad, canRetry: this.chat.canRetry,
@@ -136,6 +153,11 @@ struct Index {
         DebugDetailHost({ model: this.debugModel, state: this.debug })
       }
     }.width('100%').height('100%')
+    .bindContentCover($$this.reset.confirmationVisible, this.resetConfirmation(), {
+      modalTransition: ModalTransition.NONE,
+      backgroundColor: Color.Transparent,
+      onWillDismiss: () => { this.resetController.cancelConfirmation(); }
+    })
     .bindSheet($$this.debug.sheetVisible, this.debugContent(), { height: '50%', showClose: true,
       onDisappear: () => {
         if (this.debug.detail === null) {

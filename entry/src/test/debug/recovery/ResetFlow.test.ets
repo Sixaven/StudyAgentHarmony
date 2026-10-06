@@ -102,10 +102,13 @@ export default function resetFlowTest() {
       const service = new ControlledResetService(fake);
       const journal = new MemoryResetJournal();
       const reset = new ResetController(service, chat, journal, 'fake');
+      chat.setDraft('取消后保留草稿');
       reset.offerConfirmation();
       expect(reset.state.confirmationVisible).assertTrue();
       reset.cancelConfirmation();
       expect(reset.state.confirmationVisible).assertFalse();
+      expect(chat.state.draft).assertEqual('取消后保留草稿');
+      expect(chat.state.resetBarrier).assertFalse();
       expect(service.posts.length).assertEqual(0);
       expect(journal.read()).assertEqual(null);
       expect(chat.state.messages.length > 0).assertTrue();

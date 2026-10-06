@@ -51,6 +51,7 @@ export function initializeDebug(context: common.UIAbilityContext): void {
     calls: new ModelCallViewModel(service, () => getChatViewModel().state.chatId),
   };
   const reads = features;
+  model.setEnvironmentCheck(() => { reads.environment.refresh(); });
   unsubscribeIdentity = getChatViewModel().onChatIdentityChange((previous) => {
     if (previous !== null) {
       reads.execution.clear();
@@ -128,7 +129,7 @@ export function setDebugForeground(value: boolean): void {
   if (features === null || model === null) {
     return;
   }
-  if (model.state.detail === 'environment') {
+  if (model.state.sheetVisible || model.state.detail === 'environment') {
     features.environment.refresh();
   } else if (model.state.detail === 'execution') {
     features.execution.refresh();

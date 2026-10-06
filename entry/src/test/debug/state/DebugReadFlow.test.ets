@@ -29,6 +29,7 @@ const config: ChatConfiguration = {
 class ReadService extends FakeDebugService {
   failEnvironment: boolean = false;
   deferred: boolean = false;
+  incompatible: boolean = false;
   resolvers: ((value: DebugEnvironment) => void)[] = [];
   currentTask: string = 'task-a';
   missingTask: string | null = null;
@@ -39,6 +40,9 @@ class ReadService extends FakeDebugService {
     super(new FakeChatService('empty'));
   }
   async environment(): Promise<DebugEnvironment> {
+    if (this.incompatible) {
+      throw new DebugServiceError('protocol_error', '协议不兼容');
+    }
     if (this.failEnvironment) {
       throw new DebugServiceError('debug_disabled', '调试关闭', 404);
     }
@@ -129,6 +133,48 @@ class ReadService extends FakeDebugService {
 }
 export default function debugReadFlowTest() {
   describe('DebugReadFlow', () => {
+    it('disablesPreviouslyCompatibleEnvironmentWhileRechecking', 0, async () => {
+      const service = new ReadService();
+      let allowed = false;
+      const model = new EnvironmentViewModel(service, config, (data) => {
+        allowed = data !== null;
+      });
+      await model.refresh();
+      expect(allowed).assertTrue();
+      service.deferred = true;
+      const pending = model.refresh();
+      expect(model.state.loading).assertTrue();
+      expect(model.state.compatible).assertFalse();
+      expect(allowed).assertFalse();
+      service.resolvers[0](await new FakeDebugService(new FakeChatService('empty')).environment());
+      await pending;
+      expect(model.state.compatible).assertTrue();
+      expect(allowed).assertTrue();
+    });
+    it('allowsRetryAfterFailedEnvironmentCheck', 0, async () => {
+      const service = new ReadService();
+      service.failEnvironment = true;
+      const model = new EnvironmentViewModel(service, config);
+      await model.refresh();
+      expect(model.state.compatible).assertFalse();
+      expect(model.state.notice.length > 0).assertTrue();
+      service.failEnvironment = false;
+      await model.refresh();
+      expect(model.state.compatible).assertTrue();
+      expect(model.state.notice).assertEqual('');
+    });
+    it('explainsIncompatibleProtocolAndDisablesCapabilities', 0, async () => {
+      const service = new ReadService();
+      service.incompatible = true;
+      let allowed = false;
+      const model = new EnvironmentViewModel(service, config, (data) => {
+        allowed = data !== null;
+      });
+      await model.refresh();
+      expect(model.state.compatible).assertFalse();
+      expect(allowed).assertFalse();
+      expect(model.state.notice.includes('协议')).assertTrue();
+    });
     it('keepsTimedEnvironmentSnapshotOnFailure', 0, async () => {
       const service = new ReadService();
       const model = new EnvironmentViewModel(service, config);

@@ -16,13 +16,25 @@ export default function debugFlowTest() {
       });
       const driver = Driver.create();
       await driver.delayMs(1500);
+      const before = await (await driver.findComponent(ON.id('debug-button'))).getBounds();
+      await driver.swipe((before.left + before.right) / 2, (before.top + before.bottom) / 2,
+        80, 250, 600);
+      await driver.delayMs(300);
+      const moved = await (await driver.findComponent(ON.id('debug-button'))).getBounds();
+      expect(moved.left < before.left).assertTrue();
+      expect(await driver.findComponent(ON.id('debug-entry-environment'))).assertEqual(null);
       await (await driver.findComponent(ON.id('chat-draft'))).inputText('调试打开期间保留草稿');
+      await driver.delayMs(500);
+      const visible = await (await driver.findComponent(ON.id('debug-button'))).getBounds();
+      expect(visible.top >= 0).assertTrue();
+      expect(visible.bottom <= (await (await driver.findComponent(ON.id('chat-draft'))).getBounds()).top).assertTrue();
       await (await driver.findComponent(ON.id('debug-button'))).click();
       await driver.delayMs(500);
       await driver.delayMs(500);
       const row = await driver.findComponent(ON.id('debug-entry-environment'));
       const bounds = await row.getBounds();
       expect(bounds.top > 800).assertTrue();
+      expect(await (await driver.findComponent(ON.id('debug-entry-reset-learning'))).isEnabled()).assertTrue();
       await row.click();
       await driver.delayMs(500);
       await driver.assertComponentExist(ON.text('通信：模拟服务'));
@@ -44,13 +56,17 @@ export default function debugFlowTest() {
       expect(await resetRow.isEnabled()).assertTrue();
       await resetRow.click();
       await driver.delayMs(500);
-      await (
-        await driver.findComponent(ON.id('debug-list-scroll'))
-      ).scrollSearch(ON.text('知识资料、来源、采集记录和配置会保留。'));
+      const dialog = await (await driver.findComponent(ON.id('debug-reset-dialog'))).getBounds();
+      const display = await driver.getDisplaySize();
+      expect(Math.abs((dialog.top + dialog.bottom) / 2 - display.y / 2) < 100).assertTrue();
+      expect(dialog.top < display.y / 2 && dialog.bottom > display.y / 2).assertTrue();
       await driver.assertComponentExist(ON.text('知识资料、来源、采集记录和配置会保留。'));
-      await (
-        await driver.findComponent(ON.id('debug-list-scroll'))
-      ).scrollSearch(ON.id('debug-reset-cancel'));
+      await driver.pressBack();
+      await driver.delayMs(300);
+      expect(await driver.findComponent(ON.id('debug-reset-dialog'))).assertEqual(null);
+      await (await driver.findComponent(ON.id('debug-entry-reset-learning'))).click();
+      await driver.delayMs(300);
+
       await (await driver.findComponent(ON.id('debug-reset-cancel'))).click();
       await (await driver.findComponent(ON.text('关闭'))).click();
       await driver.delayMs(700);
@@ -63,9 +79,7 @@ export default function debugFlowTest() {
       expect(await resetRowAgain.isEnabled()).assertTrue();
       await resetRowAgain.click();
       await driver.delayMs(300);
-      await (
-        await driver.findComponent(ON.id('debug-list-scroll'))
-      ).scrollSearch(ON.id('debug-reset-confirm'));
+
       await (await driver.findComponent(ON.id('debug-reset-confirm'))).click();
       await driver.delayMs(1000);
       expect(await (await driver.findComponent(ON.id('chat-draft'))).getText()).assertEqual('');
@@ -91,6 +105,7 @@ export default function debugFlowTest() {
       );
       const source = await driver.findComponent(ON.text('查看来源 · 2'));
       await source.click();
+      await driver.delayMs(500);
       await driver.assertComponentExist(ON.text('消息来源'));
       await driver.pressBack();
       await driver.delayMs(500);

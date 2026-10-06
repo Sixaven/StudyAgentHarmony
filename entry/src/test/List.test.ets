@@ -1,3 +1,4 @@
+import debugInteractionTest from './debug/state/DebugInteraction.test';
 import resetFlowTest from './debug/recovery/ResetFlow.test';
 import resetRecoveryTest from './debug/recovery/ResetRecovery.test';
 import debugReadFlowTest from './debug/state/DebugReadFlow.test';
@@ -27,6 +28,7 @@ export default function testsuite() {
   debugReadFlowTest();
   debugApiTest();
   debugPanelTest();
+  debugInteractionTest();
   localUnitTest();
   previewMergeTest();
   clientPreviewFlowTest();
