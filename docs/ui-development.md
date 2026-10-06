@@ -294,3 +294,18 @@ manual 与 langchain 各通过 2 项设备测试：累计预览先于正式消�
 复跑时先构建两端并安装匹配 real 配置的主包与 ohosTest 包，再在后端工程执行 scripts/acceptance/streaming/device.ps1 -Engine manual 或 -Engine langchain。真实供应商入口为 dist/scripts/acceptance/streaming/real-smoke.js，使用本机环境文件加载密钥。验收使用隔离数据目录，不接入开发业务数据库。详细报告位于后端 docs/tasks/streaming/streaming-joint-acceptance.md。
 
 当前工程的本地 ChatConfig 未修改。验收临时后端已关闭，专用端口转发已清理；运行日志、隔离数据库、密钥及构建产物不纳入源码提交。
+
+## 2026-10-07 Token 预算兼容
+
+调试预算接入 tokens/model_tokenizer 和可选 tokenizer 身份（profile、tokenizerRevision、
+templateRevision）。旧字节、injected 记录和缺失/null 身份仍可读；非法枚举/身份字段返回
+协议错误，不将未知单位当作 token。展示与复制包含明确单位、剩余输入和资源版本；实际
+usage 未返回/未知分项保留未知，不从本地估算补值。ModelCallView 复用既有 budgetText。
+
+按 TDD 先新增 TokenBudget 检查，复现 token 解析拒绝及旧文案断言失败，再接入实现。
+最终实际工程 Hypium 175 项通过，0 失败/错误（新增 5 项）；API 20 default 主 HAP 和
+entry@ohosTest 测试 HAP 均构建通过。日志在 .test/token-budget/。沿用已有临时 restool
+启动重定向，仅构建进程生效，不修改 SDK 或系统设置。没有新增设备视觉验收或真实模型调用。
+
+后端调试协议仍为 1.0，新增字段可选。发布时先交付本版兼容 UI，再启动启用 token 计量的
+后端。已有 ChatConfig 本地修改保留未提交；本轮不改变 UI 网络地址。

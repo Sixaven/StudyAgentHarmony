@@ -96,9 +96,18 @@ export function budgetText(budget: DebugBudget | null): string {
   if (budget === null) {
     return '预算：未记录';
   }
+  let unit = '未知';
+  if (budget.estimateUnit === 'tokens') {
+    unit = 'token';
+  } else if (budget.estimateUnit === 'utf8_bytes_with_overhead') {
+    unit = '字节（含旧开销）';
+  } else if (budget.estimateUnit === 'estimator_units') {
+    unit = '自定义估算单位';
+  }
   const lines: string[] = [
-    '预算估算: ' + budget.estimatedInput + ' / ' + budget.inputLimit,
-    '单位: ' + (budget.estimateUnit ?? '未记录'),
+    '预算估算: ' + budget.estimatedInput + ' / ' + budget.inputLimit + ' ' + unit,
+    '估算单位: ' + unit,
+    '剩余输入: ' + (budget.inputLimit - budget.estimatedInput) + ' ' + unit,
     '估算器: ' + (budget.estimatorKind ?? '未记录'),
     '裁剪前: ' + (budget.estimatedBeforeTrimming ?? '未知'),
     '证据筛选前: ' + (budget.estimatedBeforeEvidenceSelection ?? '未知'),
@@ -109,6 +118,16 @@ export function budgetText(budget: DebugBudget | null): string {
     '保留: ' + budget.retained.join(', '),
     '移除: ' + budget.removed.join(', '),
   ];
+  if (budget.tokenizer !== null && budget.tokenizer !== undefined) {
+    lines.push(
+      'profile: ' + budget.tokenizer.profile,
+      'tokenizer revision: ' + budget.tokenizer.tokenizerRevision,
+      'template revision: ' + budget.tokenizer.templateRevision,
+      '本地近似估算；实际 usage 由供应商返回。',
+    );
+  } else {
+    lines.push('分词资源: 未提供');
+  }
   if (budget.components !== null) {
     for (const name of Object.keys(budget.components)) {
       lines.push('分项 ' + name + ': ' + budget.components[name]);

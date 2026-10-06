@@ -1,3 +1,4 @@
+import tokenBudgetTest from './debug/transport/TokenBudget.test';
 import debugInteractionTest from './debug/state/DebugInteraction.test';
 import resetFlowTest from './debug/recovery/ResetFlow.test';
 import resetRecoveryTest from './debug/recovery/ResetRecovery.test';
@@ -23,6 +24,7 @@ import localUnitTest from './LocalUnit.test';
 import chatStateTest from './chat/state/ChatState.test';
 
 export default function testsuite() {
+  tokenBudgetTest();
   resetFlowTest();
   resetRecoveryTest();
   debugReadFlowTest();

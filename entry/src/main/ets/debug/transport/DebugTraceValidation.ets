@@ -9,6 +9,7 @@ import {
   DebugModelCallIndex,
   DebugModelCallRead,
   DebugBudget,
+  DebugTokenizerIdentity,
   DebugBudgetSelection,
   DebugBudgetSkipped,
   DebugUsage,
@@ -94,7 +95,10 @@ function summary(value: Object, chatId: string): DebugTaskSummary {
     error:
       error === null
         ? null
-        : { code: str(error['code'], true), message: str(error['message'], true) },
+        : {
+            code: str(error['code'], true),
+            message: str(error['message'], true),
+          },
     canRetry: bool(raw['canRetry']),
     createdAt: utc(raw['createdAt']),
     updatedAt: utc(raw['updatedAt']),
@@ -290,6 +294,22 @@ function selection(value: Object): DebugBudgetSelection {
     skipped: list(raw['skipped']).map((item: Object) => skipped(item)),
   };
 }
+function tokenizerIdentity(value: Object | null | undefined): DebugTokenizerIdentity | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const raw = obj(value);
+  for (const key of Object.keys(raw)) {
+    if (!['profile', 'tokenizerRevision', 'templateRevision'].includes(key)) {
+      throw invalid();
+    }
+  }
+  return {
+    profile: str(raw['profile'], true),
+    tokenizerRevision: str(raw['tokenizerRevision'], true),
+    templateRevision: str(raw['templateRevision'], true),
+  };
+}
 function budget(value: Object): DebugBudget {
   const raw = obj(value);
   let components: Record<string, number> | null = null;
@@ -312,15 +332,18 @@ function budget(value: Object): DebugBudget {
     estimateUnit:
       raw['estimateUnit'] === null
         ? null
-        : (one(raw['estimateUnit'], ['utf8_bytes_with_overhead', 'estimator_units']) as
+        : (one(raw['estimateUnit'], ['utf8_bytes_with_overhead', 'estimator_units', 'tokens']) as
             | 'utf8_bytes_with_overhead'
-            | 'estimator_units'),
+            | 'estimator_units'
+            | 'tokens'),
     estimatorKind:
       raw['estimatorKind'] === null
         ? null
-        : (one(raw['estimatorKind'], ['utf8_bytes_conservative', 'injected']) as
+        : (one(raw['estimatorKind'], ['utf8_bytes_conservative', 'injected', 'model_tokenizer']) as
             | 'utf8_bytes_conservative'
-            | 'injected'),
+            | 'injected'
+            | 'model_tokenizer'),
+    tokenizer: tokenizerIdentity(raw['tokenizer']),
     componentsAreAdditive: nullableBoolean(raw['componentsAreAdditive']),
     componentsAreApproximate: nullableBoolean(raw['componentsAreApproximate']),
     components: components,
