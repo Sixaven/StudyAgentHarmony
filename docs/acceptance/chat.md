@@ -1,6 +1,6 @@
-# UI Milestone 4 实施与验收记录
+# 聊天验收
 
-2026-09-06。UI 工程 D:/Harmony/Project/StudyAgent，分支 codex/ui-milestone-4；后端基线 8429f8a。UI-CTRL-01、UI-CTRL-02、UI-REC-01、UI-INT-01 已完成；M3 的真实 Agent API 连通门槛同时关闭。
+2026-09-06。M1–M3 验证模拟聊天、Markdown 与来源、RCP 和 SSE，M4 在 API 20 模拟器连接真实服务与脚本模型。复跑见[联调步骤](../design/chat.md)。
 
 ## 实现
 
@@ -36,12 +36,4 @@
 
 设备自动化首次因默认 5 秒超时中断；设置明确 60 秒单项超时后 3 项全部通过。没有把编译成功或测试命令退出码代替测试报告。原始本地 Hypium 报告在 entry/.test/default/intermediates/test/coverage_data/test_result.txt。
 
-## 运行与边界
-
-UI 默认恢复 fake/空地址，不提交临时服务地址、数据库或生成产物。可复核命令与故障开关见 UI 工程 docs/ui-development.md 末尾 M4 章节及 scripts/testing/real-chat-server.mjs。
-
-M4 未修改业务/Agent 源码或公共 API 契约，没有新增需其他层协商的问题。规划库 docs 已被 Git 忽略，本记录和清单在本地同步；可提交的同版验收记录保存在 UI 工程 docs/ui-milestone-4-acceptance.md。
-
-本次不声称真实模型教学质量、真机或跨 SDK 兼容通过；来源外链仍需具备浏览器的设备复核。应用进程重开不恢复未发送草稿，只恢复最小未确认操作和服务端事实。
-
-补充集成修正：RcpTransport 将配置验证移至请求入口，错误配置由页面加载失败状态展示，不在 Ability 初始化时崩溃；新增对应本地回归检查。
+来源弹层通过。模拟器缺少浏览器，外链成功打开、真机与跨 SDK 兼容尚未验证。
