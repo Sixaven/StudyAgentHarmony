@@ -1,5 +1,5 @@
 // Protocol fixture only. No Agent, model, business persistence, or learning rules.
-// node docs/testing/chat-protocol-server.mjs [normal|eof|failed]
+// node scripts/testing/chat-protocol-server.mjs [normal|eof|failed]
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 

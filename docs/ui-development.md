@@ -163,10 +163,10 @@ M3 客户端实现已完成：ChatApi 通过 RcpTransport 提供 HTTP 请求，T
 
 本地测试沿用前述 Hvigor test 命令，新增 ChatApi、SseDecoder、TaskEvents，共 51 项通过（原 26 项 + M3 25 项）。API 20 构建通过，Code Linter 0 错误、原有 6 条组件拆分建议。测试替身直接注入 ChatTransport，不替代 SDK 编译及设备传输检查。
 
-设备网络检查使用 docs/testing/chat-protocol-server.mjs，它只提供固定协议响应，没有 Agent、模型、学习规则或持久数据库。运行：
+设备网络检查使用 scripts/testing/chat-protocol-server.mjs，它只提供固定协议响应，没有 Agent、模型、学习规则或持久数据库。运行：
 
 ~~~powershell
-node docs/testing/chat-protocol-server.mjs normal
+node scripts/testing/chat-protocol-server.mjs normal
 # 或 eof：保存完整消息后断流；failed：保存后发送失败终态。
 ~~~
 
@@ -207,11 +207,11 @@ EntryAbility 拥有依赖初始化和销毁，Index 只登记页面观察。页�
 
 当前提交默认 fake/空地址。联调临时修改 ChatConfig 的对象值为 real 和设备可访问的 `/api/v1` 地址，不修改 mode 的联合类型。设备使用 localhost 前须明确建立 hdc rport。验证后恢复默认值，勿提交机器地址。
 
-可复用故障脚本 `docs/testing/real-chat-server.mjs` 从指定后端目录加载已构建代码，只监听本机 3000/3001；3000 是透传故障代理，3001 是真实 API。使用独立测试目录，不能指向日常数据库。示例：
+可复用故障脚本 `scripts/testing/real-chat-server.mjs` 从指定后端目录加载已构建代码，只监听本机 3000/3001；3000 是透传故障代理，3001 是真实 API。使用独立测试目录，不能指向日常数据库。示例：
 
 ```powershell
 # 先在后端根目录执行 npm run build；然后在 UI 根目录执行：
-node docs/testing/real-chat-server.mjs D:/VsCode/Project/StudyAgent .test/m4-server
+node scripts/testing/real-chat-server.mjs D:/VsCode/Project/StudyAgent .test/m4-server
 & 'D:/Harmony/IDE/DevEco Studio/sdk/default/openharmony/toolchains/hdc.exe' -t 127.0.0.1:5555 rport tcp:3000 tcp:3000
 ```
 

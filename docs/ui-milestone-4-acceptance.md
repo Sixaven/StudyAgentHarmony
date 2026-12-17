@@ -38,7 +38,7 @@
 
 ## 运行与边界
 
-UI 默认恢复 fake/空地址，不提交临时服务地址、数据库或生成产物。可复核命令与故障开关见 UI 工程 docs/ui-development.md 末尾 M4 章节及 docs/testing/real-chat-server.mjs。
+UI 默认恢复 fake/空地址，不提交临时服务地址、数据库或生成产物。可复核命令与故障开关见 UI 工程 docs/ui-development.md 末尾 M4 章节及 scripts/testing/real-chat-server.mjs。
 
 M4 未修改业务/Agent 源码或公共 API 契约，没有新增需其他层协商的问题。规划库 docs 已被 Git 忽略，本记录和清单在本地同步；可提交的同版验收记录保存在 UI 工程 docs/ui-milestone-4-acceptance.md。
 
